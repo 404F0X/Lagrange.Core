@@ -49,6 +49,8 @@ public class BotContext : IDisposable
     internal HighwayContext HighwayContext { get; }
     internal FlashTransferContext FlashTransferContext { get; }
 
+    internal CorrectedServerClock ServerClock { get; } = new();
+
     #region Shortcut Methods
     
     public void LogCritical(string tag, [StringSyntax(StringSyntaxAttribute.CompositeFormat)] string text, Exception? exception = null, params object?[] args)

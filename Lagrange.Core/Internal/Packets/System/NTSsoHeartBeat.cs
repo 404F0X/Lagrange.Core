@@ -29,4 +29,7 @@ internal partial class SsoHeartBeatResponse
 internal partial class SilenceState
 {
     [ProtoMember(1)] public uint LocalSilence { get; set; }
+
+    // Android's existing request omits this field; native Windows writes even zero.
+    [ProtoMember(2)] public uint? SilentVersion { get; set; }
 }

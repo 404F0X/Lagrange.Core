@@ -58,6 +58,29 @@ public class BotConfig
     /// </summary>
     [JsonIgnore]
     public IReadOnlyList<IService> CustomServices { get; init; } = [];
+
+    /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
+    [JsonIgnore]
+    public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();
+}
+
+public readonly record struct Windows52230HeartbeatInputs(
+    uint SilenceStatus = 0, uint SilentVersion = 0, uint ProviderValue = 0);
+
+public sealed class Windows52230HeartbeatOptions
+{
+    /// <summary>Optional corrected Unix-seconds source; defaults to the context's server clock.</summary>
+    public Func<ulong>? ServerSeconds { get; init; }
+
+    /// <summary>Read when a one-shot fires, independently of the scheduling-time clock sample.</summary>
+    public Func<Windows52230HeartbeatInputs> ReadInputs { get; init; } = () => new();
+
+    /// <summary>
+    /// Native signed completion gate, born zero. Its increment producer is not known;
+    /// the application may supply a known value. A handled completion resets it to zero.
+    /// This is separate from the request's field3 ProviderValue.
+    /// </summary>
+    public int Counter { get; set; }
 }
 
 /// <summary>

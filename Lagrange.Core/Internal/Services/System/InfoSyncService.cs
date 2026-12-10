@@ -58,7 +58,9 @@ internal class InfoSyncService : BaseService<InfoSyncEventReq, InfoSyncEventResp
     {
         var packet = ProtoHelper.Deserialize<SsoSyncInfoResponse>(input.Span);
 
-        return new ValueTask<InfoSyncEventResp>(new InfoSyncEventResp(packet.RegisterResponse?.Msg ?? "failed"));
+        uint? interval = Windows52230HeartbeatState.IsTarget(context)
+            ? Windows52230HeartbeatState.RegistrationInterval(input.Span) : null;
+        return new ValueTask<InfoSyncEventResp>(new InfoSyncEventResp(packet.RegisterResponse?.Msg ?? "failed", interval));
     }
 }
 

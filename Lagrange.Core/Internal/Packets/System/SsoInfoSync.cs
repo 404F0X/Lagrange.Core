@@ -110,6 +110,8 @@ public partial class SsoInfoSyncRequest
 public partial class RegisterResponse
 {
     [ProtoMember(2)] public string Msg { get; set; } = "";
+
+    [ProtoMember(4)] public uint? HeartbeatInterval { get; set; }
 }
 
 [ProtoPackable]

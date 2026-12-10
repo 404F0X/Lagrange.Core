@@ -35,6 +35,20 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     private readonly ConcurrentDictionary<string, Timer> _timers = new();
 
+    private readonly object _nativeHeartBeatLock = new();
+    private readonly Windows52230HeartbeatState? _nativeHeartBeat;
+    private long _nativeHeartBeatGeneration;
+    private bool _nativeHeartBeatEnabled;
+    private bool _disposed;
+    private NativeHeartBeatTick? _nativeHeartBeatTick;
+
+    private sealed class NativeHeartBeatTick(long generation)
+    {
+        public long Generation { get; } = generation;
+        public bool Submitted { get; set; }
+        public bool Cancelled { get; set; }
+    }
+
     private TaskCompletionSource<bool>? _transEmpSource;
 
     private TaskCompletionSource<(string, string)>? _captchaSource;
@@ -46,6 +60,11 @@ internal class WtExchangeLogic : ILogic, IDisposable
     public WtExchangeLogic(BotContext context)
     {
         _context = context;
+        if (Windows52230HeartbeatState.IsTarget(context))
+        {
+            _nativeHeartBeat = new Windows52230HeartbeatState(context.Config.Windows52230Heartbeat ?? new(),
+                () => context.ServerClock.Seconds());
+        }
 
         _timers[HeartBeatTag] = new Timer(OnHeartBeat);
         _timers[SsoHeartBeatTag] = new Timer(OnSsoHeartBeat);
@@ -62,7 +81,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
                 _context.LogError(Tag, "Kicked by server: {0} | {1}", null, kick.TipsTitle, kick.TipsInfo);
                 _context.EventInvoker.PostEvent(new BotOfflineEvent(BotOfflineEvent.Reasons.Kicked, (kick.TipsTitle, kick.TipsInfo)));
                 _context.IsOnline = false;
-                _timers[SsoHeartBeatTag].Change(Timeout.Infinite, Timeout.Infinite);
+                StopSsoHeartBeat();
 
                 await _context.EventContext.SendEvent<SsoUnregisterEventResp>(new SsoUnregisterEventReq());
                 break;
@@ -99,6 +118,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     public async Task<bool> Logout()
     {
+        if (_nativeHeartBeat != null) StopSsoHeartBeat();
         if (_context.IsOnline)
         {
             var result = await _context.EventContext.SendEvent<SsoUnregisterEventResp>(new SsoUnregisterEventReq());
@@ -392,7 +412,19 @@ internal class WtExchangeLogic : ILogic, IDisposable
                 _context.EventInvoker.PostEvent(new BotOnlineEvent(BotOnlineEvent.Reasons.Login));
                 _context.IsOnline = true;
 
-                _timers[SsoHeartBeatTag].Change(0, 270 * 1000);
+                if (_nativeHeartBeat is { } heartbeat)
+                {
+                    lock (_nativeHeartBeatLock)
+                    {
+                        if (!_disposed)
+                        {
+                            heartbeat.Registered(infoSync.HeartbeatInterval);
+                            _nativeHeartBeatEnabled = true;
+                            ArmNativeHeartBeat();
+                        }
+                    }
+                }
+                else _timers[SsoHeartBeatTag].Change(0, 270 * 1000);
                 if (_context.Config.Protocol.IsAndroid()) _timers[ExchangeEmpTag].Change(TimeSpan.Zero, TimeSpan.FromDays(1));
                 return true;
             }
@@ -419,8 +451,78 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     private void OnSsoHeartBeat(object? state) => Task.Run(async () =>
     {
-        await _context.EventContext.SendEvent<SsoHeartBeatEventResp>(new SsoHeartBeatEventReq());
+        if (_nativeHeartBeat == null)
+        {
+            await _context.EventContext.SendEvent<SsoHeartBeatEventResp>(new SsoHeartBeatEventReq());
+            return;
+        }
+        if (state is not NativeHeartBeatTick tick) return;
+        try
+        {
+            SsoHeartBeatEventReq request;
+            lock (_nativeHeartBeatLock)
+            {
+                if (!_nativeHeartBeatEnabled || _disposed || tick.Cancelled
+                    || tick.Generation != _nativeHeartBeatGeneration) return;
+                request = _nativeHeartBeat.CreateRequest();
+                tick.Submitted = true;
+            }
+            var response = await _context.EventContext.SendEvent<SsoHeartBeatEventResp>(request);
+            bool handled = CompleteNativeHeartBeat(tick, 0,
+                response.Parsed ? unchecked((uint)response.Interval) : null);
+            if (response.Parsed)
+                _context.LogInfo(SsoHeartBeatTag, "Heartbeat reply: msf=0, interval={0}, scheduled={1}",
+                    unchecked((uint)response.Interval), handled);
+            else
+                _context.LogWarning(SsoHeartBeatTag, "Heartbeat reply was empty or failed parsing; retained previous interval");
+        }
+        catch (LagrangeException e) when (e.InnerException is SsoResponseException status)
+        {
+            bool handled = CompleteNativeHeartBeat(tick, status.RetCode, null);
+            _context.LogWarning(SsoHeartBeatTag, "Heartbeat MSF error {0}; scheduled={1}", null, status.RetCode, handled);
+        }
+        catch (Exception e)
+        {
+            // No native no-response timeout/retry producer has been established.
+            _context.LogWarning(SsoHeartBeatTag, "Heartbeat request failed; no replacement timer was arranged", e);
+        }
     });
+
+    private void ArmNativeHeartBeat()
+    {
+        // Called under _nativeHeartBeatLock. Generations cancel queued timer
+        // firings only; a submitted completion still belongs to this owner.
+        var heartbeat = _nativeHeartBeat!;
+        var tick = new NativeHeartBeatTick(++_nativeHeartBeatGeneration);
+        _nativeHeartBeatTick = tick;
+        var previous = _timers[SsoHeartBeatTag];
+        _timers[SsoHeartBeatTag] = new Timer(OnSsoHeartBeat, tick,
+            TimeSpan.FromSeconds(heartbeat.Interval), Timeout.InfiniteTimeSpan);
+        previous.Dispose();
+        _context.LogDebug(SsoHeartBeatTag, "Heartbeat one-shot arranged: interval={0}", heartbeat.Interval);
+    }
+
+    private bool CompleteNativeHeartBeat(NativeHeartBeatTick tick, int code, uint? interval)
+    {
+        lock (_nativeHeartBeatLock)
+        {
+            if (!_nativeHeartBeatEnabled || _disposed || !tick.Submitted) return false;
+            if (!_nativeHeartBeat!.Complete(code, interval)) return false;
+            ArmNativeHeartBeat();
+            return true;
+        }
+    }
+
+    private void StopSsoHeartBeat()
+    {
+        lock (_nativeHeartBeatLock)
+        {
+            // Kick stops the timer, not the owner. Already submitted replies
+            // retain their native completion effects, including arranging again.
+            if (_nativeHeartBeatTick is { Submitted: false } tick) tick.Cancelled = true;
+            _timers[SsoHeartBeatTag].Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
 
     private void OnQueryState(object? state) => Task.Run(async () =>
     {
@@ -596,6 +698,12 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     public void Dispose()
     {
+        lock (_nativeHeartBeatLock)
+        {
+            _disposed = true;
+            _nativeHeartBeatEnabled = false;
+            ++_nativeHeartBeatGeneration;
+        }
         _transEmpSource?.TrySetCanceled();
         _captchaSource?.TrySetCanceled();
         _smsSource?.TrySetCanceled();

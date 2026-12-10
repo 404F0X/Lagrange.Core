@@ -2,6 +2,7 @@
 using Lagrange.Core.Common;
 using Lagrange.Core.Common.Entity;
 using Lagrange.Core.Internal.Packets.Struct;
+using Lagrange.Core.Internal.Events.System;
 using Lagrange.Core.Services;
 
 namespace Lagrange.Core.Internal.Context;
@@ -109,7 +110,7 @@ internal class PacketContext
             if (sso is { RetCode: not 0, Extra: var extra })
             {
                 string msg = $"Packet '{sso.Command}' returns {sso.RetCode} with seq: {sso.Sequence}, extra: {extra}";
-                tcs.SetException(new InvalidOperationException(msg));
+                tcs.SetException(new SsoResponseException(sso.RetCode, msg));
             }
             else
             {

@@ -70,6 +70,10 @@ internal class SsoPacker(BotContext context) : StructBase(context)
         var msgCookie = headReader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix);
         int dataFlag = headReader.Read<int>();
         var reserveField = headReader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix);
+
+        // Publish before decompression, status handling and pending dispatch.
+        if (_context.Config.Protocol == Protocols.Windows && AppInfo.SubAppId == 537379411)
+            _context.ServerClock.ObserveResponseTail(head[headReader.CreateReadOnlySpan().Length..]);
         
         ReadOnlyMemory<byte> payload = dataFlag switch
         {

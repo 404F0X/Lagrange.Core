@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Lagrange.Core.Test</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="4.2.2" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+    <Using Include="NUnit.Framework" />
+    <Compile Include="../Lagrange.Core.Test/Binary/Windows52230ClockTest.cs" Link="Windows52230ClockTest.cs" />
+    <Compile Include="../Lagrange.Core.Test/Binary/Windows52230HeartbeatTest.cs" Link="Windows52230HeartbeatTest.cs" />
+    <ProjectReference Include="../Lagrange.Core/Lagrange.Core.csproj" />
+  </ItemGroup>
+</Project>
