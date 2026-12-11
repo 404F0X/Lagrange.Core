@@ -175,6 +175,38 @@ public class GroupAnnouncementTest
         Assert.That(result.Message, Does.Not.Contain(Secret));
     }
 
+    [TestCase("{\"feeds\":[]}", true)]
+    [TestCase("{\"inst\":[]}", true)]
+    [TestCase("{\"feeds\":null}", false)]
+    [TestCase("{}", false)]
+    [TestCase("{\"ec\":11021,\"feeds\":[]}", false)]
+    public async Task AListWithoutBusinessCodeRequiresAnExplicitValidArray(string body, bool success)
+    {
+        using var handler = new GetGroupAnnouncementListHandler(Service(Respond(body)));
+        var result = await handler.HandleAsync(new() { GroupId = 10001 }, default);
+        Assert.That(result.Status, Is.EqualTo(success ? "ok" : "failed"));
+        if (success)
+        {
+            var data = (GetGroupAnnouncementListHandler.Result)result.Data!;
+            Assert.That(data.Announcements, Is.Empty);
+            Assert.That(data.IsComplete, Is.True);
+        }
+    }
+
+    [TestCase("{\"ec\":0}", "stage=list-structure; field=feeds/inst; kind=Missing")]
+    [TestCase("{\"ec\":0,\"feeds\":{\"secret\":\"synthetic-secret-never-return\"}}", "stage=list-array; field=feeds; kind=Object")]
+    [TestCase("{\"ec\":0,\"feeds\":[{\"msg\":null}]}", "stage=list-message; field=msg; kind=Null")]
+    [TestCase("{\"ec\":0,\"feeds\":[{\"fid\":\"id\",\"u\":12,\"pubt\":1,\"msg\":{}}]}", "stage=string; field=text; kind=Missing")]
+    public async Task InvalidListDiagnosticsContainStaticFieldAndKindOnly(string body, string diagnostic)
+    {
+        using var handler = new GetGroupAnnouncementListHandler(Service(Respond(body)));
+        var result = await handler.HandleAsync(new() { GroupId = 10001 }, default);
+        Assert.That(result.Status, Is.EqualTo("failed"));
+        Assert.That(result.Message, Does.Contain(diagnostic));
+        Assert.That(result.Message, Does.Not.Contain(Secret));
+        Assert.That(result.Data, Is.Null);
+    }
+
     [Test]
     public async Task DeleteSendsBothGroupAndExactEscapedId()
     {

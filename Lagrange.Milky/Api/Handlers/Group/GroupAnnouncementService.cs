@@ -70,19 +70,24 @@ internal sealed class GroupAnnouncementService : IDisposable
         using var response = await SendQQAsync(request, credentials, token);
         using var document = await ReadResponseAsync(response, token);
         var root = document.RootElement;
-        CheckBusinessResult(root);
-        if (root.TryGetProperty("group", out var group)
-            && (group.ValueKind != JsonValueKind.Object || RequiredInteger(group, "group_id") != groupId))
-            throw new AnnouncementException(-502, "QQ announcement response group differs");
+        bool hasBusinessCode = CheckBusinessResult(root, requireCode: false);
+        if (root.TryGetProperty("group", out var group))
+        {
+            if (group.ValueKind != JsonValueKind.Object) throw InvalidResponse("list-group", "group", group.ValueKind);
+            if (RequiredInteger(group, "group_id") != groupId)
+                throw new AnnouncementException(-502, "QQ announcement response group differs");
+        }
         var announcements = new List<GroupAnnouncement>();
         bool hasList = false;
+        bool hasArray = false;
         bool isComplete = true;
         foreach (string key in new[] { "feeds", "inst" })
         {
             if (!root.TryGetProperty(key, out var feeds)) continue;
             hasList = true;
             if (feeds.ValueKind == JsonValueKind.Null) continue;
-            if (feeds.ValueKind != JsonValueKind.Array) throw InvalidResponse();
+            if (feeds.ValueKind != JsonValueKind.Array) throw InvalidResponse("list-array", key, feeds.ValueKind);
+            hasArray = true;
             // A full first page cannot establish absence of an ID. Return its
             // positive matches while telling callers completeness is unknown.
             if (key == "feeds" && feeds.GetArrayLength() >= 20)
@@ -90,10 +95,11 @@ internal sealed class GroupAnnouncementService : IDisposable
             foreach (var feed in feeds.EnumerateArray())
             {
                 // IDs are scoped by the requested group, never looked up globally.
-                if (feed.ValueKind != JsonValueKind.Object) throw InvalidResponse();
-                if (feed.TryGetProperty("qid", out var qid) && ReadInteger(qid) != groupId) continue;
-                if (feed.TryGetProperty("group_id", out var gid) && ReadInteger(gid) != groupId) continue;
-                if (!feed.TryGetProperty("msg", out var message) || message.ValueKind != JsonValueKind.Object) throw InvalidResponse();
+                if (feed.ValueKind != JsonValueKind.Object) throw InvalidResponse("list-item", key, feed.ValueKind);
+                if (feed.TryGetProperty("qid", out var qid) && ReadInteger(qid, "qid") != groupId) continue;
+                if (feed.TryGetProperty("group_id", out var gid) && ReadInteger(gid, "group_id") != groupId) continue;
+                if (!feed.TryGetProperty("msg", out var message)) throw InvalidResponse("list-message", "msg");
+                if (message.ValueKind != JsonValueKind.Object) throw InvalidResponse("list-message", "msg", message.ValueKind);
                 announcements.Add(new GroupAnnouncement
                 {
                     AnnouncementId = RequiredString(feed, "fid"), GroupId = groupId,
@@ -102,7 +108,10 @@ internal sealed class GroupAnnouncementService : IDisposable
                 });
             }
         }
-        if (!hasList) throw InvalidResponse();
+        if (!hasList) throw InvalidResponse("list-structure", "feeds/inst");
+        // Only this read-only endpoint permits an omitted business status, and
+        // only with an explicit valid array. Empty/unrecognised objects fail.
+        if (!hasBusinessCode && !hasArray) throw InvalidResponse("list-structure", "feeds/inst", JsonValueKind.Null);
         return (announcements.DistinctBy(x => x.AnnouncementId, StringComparer.Ordinal).ToArray(), isComplete);
     }, ct);
 
@@ -192,37 +201,39 @@ internal sealed class GroupAnnouncementService : IDisposable
         return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
     }
 
-    private static void CheckBusinessResult(JsonElement root)
+    private static bool CheckBusinessResult(JsonElement root, bool requireCode = true)
     {
-        if (root.ValueKind != JsonValueKind.Object) throw InvalidResponse();
+        if (root.ValueKind != JsonValueKind.Object) throw InvalidResponse("business-root", "root", root.ValueKind);
         bool hasCode = false;
         foreach (string key in new[] { "ec", "retcode", "ret", "code" })
         {
             if (!root.TryGetProperty(key, out var value)) continue;
             hasCode = true;
-            long code = ReadInteger(value);
+            long code = ReadInteger(value, key);
             if (code != 0) throw new AnnouncementException(code is >= int.MinValue and <= int.MaxValue ? code : -502,
                 "QQ announcement rejected (code " + Number(code) + ")");
         }
-        if (!hasCode) throw InvalidResponse();
+        if (!hasCode && requireCode) throw InvalidResponse("business-code", "ec/retcode/ret/code");
+        return hasCode;
     }
 
     private static string RequiredString(JsonElement parent, string key, bool allowEmpty = false)
     {
-        if (!parent.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String) throw InvalidResponse();
+        if (!parent.TryGetProperty(key, out var value)) throw InvalidResponse("string", key);
+        if (value.ValueKind != JsonValueKind.String) throw InvalidResponse("string", key, value.ValueKind);
         string text = value.GetString()!;
-        if (!allowEmpty && string.IsNullOrWhiteSpace(text)) throw InvalidResponse();
+        if (!allowEmpty && string.IsNullOrWhiteSpace(text)) throw InvalidResponse("nonempty-string", key, value.ValueKind);
         return text;
     }
 
     private static long RequiredInteger(JsonElement parent, string key) =>
-        parent.TryGetProperty(key, out var value) ? ReadInteger(value) : throw InvalidResponse();
+        parent.TryGetProperty(key, out var value) ? ReadInteger(value, key) : throw InvalidResponse("integer", key);
 
-    private static long ReadInteger(JsonElement value)
+    private static long ReadInteger(JsonElement value, string field)
     {
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number)) return number;
         if (value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out number)) return number;
-        throw InvalidResponse();
+        throw InvalidResponse("integer", field, value.ValueKind);
     }
 
     private static void ValidateGroup(long groupId)
@@ -238,7 +249,9 @@ internal sealed class GroupAnnouncementService : IDisposable
     }
 
     private static string Number(long number) => number.ToString(CultureInfo.InvariantCulture);
-    private static AnnouncementException InvalidResponse() => new(-502, "Invalid QQ announcement response");
+    private static AnnouncementException InvalidResponse(string stage, string field, JsonValueKind? kind = null) =>
+        new(-502, "Invalid QQ announcement response (stage=" + stage + "; field=" + field
+            + "; kind=" + (kind?.ToString() ?? "Missing") + ")");
     public void Dispose() { _http.Dispose(); _credentialLock.Dispose(); }
 
     internal sealed class WebCredentials(long uin, string skey, string pskey)
