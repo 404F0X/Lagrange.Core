@@ -59,6 +59,11 @@ public class BotConfig
     [JsonIgnore]
     public IReadOnlyList<IService> CustomServices { get; init; } = [];
 
+    /// <summary>Optional private diagnostics for failed unsolicited server packets.
+    /// Observer failures are ignored and do not affect packet processing.</summary>
+    [JsonIgnore]
+    public Action<ServerPacketFailureDiagnostic>? ServerPacketFailureObserver { get; init; }
+
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();

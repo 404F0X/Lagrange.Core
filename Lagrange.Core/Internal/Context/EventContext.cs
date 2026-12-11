@@ -108,6 +108,12 @@ internal class EventContext : IDisposable
         }
         catch (Exception e)
         {
+            if (_context.Config.ServerPacketFailureObserver is { } observer)
+            {
+                // Observation must not change the existing catch/log/return behavior.
+                try { observer(Lagrange.Core.Common.ServerPacketFailureDiagnostic.Capture(packet.Command, packet.Sequence, e)); }
+                catch (Exception) { }
+            }
             _context.LogError(Tag, "Handle {0} server packet failed", e, packet.Command);
         }
     }
