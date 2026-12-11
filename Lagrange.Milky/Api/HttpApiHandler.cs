@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Mime;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Lagrange.Milky.Api.Handlers;
+using Lagrange.Milky.Api.Attributes;
 using Lagrange.Milky.Configurations;
 using Lagrange.Milky.Extensions;
 using Lagrange.Milky.Http;
@@ -49,6 +52,7 @@ public class HttpApiHandler(IServiceScopeFactory scopeFactory, ILogger<HttpApiHa
     private async Task SendPostResponse(HttpListenerContext context, CancellationToken ct)
     {
         var id = context.Request.RequestTraceIdentifier;
+        IDisposable? apiLogScope = null;
 
         try
         {
@@ -77,6 +81,16 @@ public class HttpApiHandler(IServiceScopeFactory scopeFactory, ILogger<HttpApiHa
                 return;
             }
 
+            // Only the compiled handler attribute enters diagnostic context,
+            // never the request URL/path/query or any client-provided header.
+            // RequestTraceIdentifier is a Guid supplied by HttpListener.
+            if (handler.GetType().GetCustomAttribute<ApiHandlerAttribute>() is { } api)
+                apiLogScope = _logger.BeginScope(new KeyValuePair<string, object?>[]
+                {
+                    new("MilkyApiName", api.Name),
+                    new("MilkyRequestId", id)
+                });
+
             context.Response.StatusCode = (int)HttpStatusCode.OK;
             if (_allowCorsOrigins != null) context.Response.Headers["Access-Control-Allow-Origin"] = _allowCorsOrigins;
             context.Response.ContentType = MediaTypeNames.Application.Json;
@@ -98,6 +112,7 @@ public class HttpApiHandler(IServiceScopeFactory scopeFactory, ILogger<HttpApiHa
             _logger.LogApiException(id, e);
             try { context.ReturnStatus(HttpStatusCode.InternalServerError, _allowCorsOrigins); } catch { }
         }
+        finally { apiLogScope?.Dispose(); }
     }
 
     private bool ValidateAccessToken(HttpListenerContext context)
