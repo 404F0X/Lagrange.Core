@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Lagrange.Core.Common;
 using Lagrange.Core.Internal.Network;
+using Lagrange.Core.Internal.Logic;
 
 namespace Lagrange.Core.Internal.Context;
 
@@ -20,6 +21,7 @@ internal class SocketContext : IClientListener, IDisposable
     private readonly BotConfig _config;
     
     private readonly BotContext _context;
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     
     public SocketContext(BotContext context)
     {
@@ -34,12 +36,13 @@ internal class SocketContext : IClientListener, IDisposable
 
     public void OnDisconnect()
     {
-        
+        _context.PacketContext.StopRawRequests();
+        _context.EventContext.GetLogic<WtExchangeLogic>().TransportDisconnected();
     }
 
     public void OnSocketError(Exception e, ReadOnlyMemory<byte> data)
     {
-        
+        _context.PacketContext.StopRawRequests();
     }
     
     public async Task<bool> Connect()
@@ -58,7 +61,22 @@ internal class SocketContext : IClientListener, IDisposable
     
     public void Disconnect() => _client.Disconnect();
     
-    public ValueTask<int> Send(ReadOnlyMemory<byte> packet) => _client.Send(packet);
+    public async ValueTask<int> Send(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
+    {
+        await _sendGate.WaitAsync(cancellationToken);
+        try
+        {
+            int offset = 0;
+            while (offset < packet.Length)
+            {
+                int sent = await _client.Send(packet[offset..], cancellationToken: cancellationToken);
+                if (sent <= 0) throw new IOException("SSO_SOCKET_SEND_FAILED");
+                offset += sent;
+            }
+            return offset;
+        }
+        finally { _sendGate.Release(); }
+    }
     
     private async Task SortServers(string[] servers)
     {

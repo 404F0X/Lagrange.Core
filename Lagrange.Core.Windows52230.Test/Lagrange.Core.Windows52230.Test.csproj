@@ -15,6 +15,7 @@
     <Compile Include="../Lagrange.Core.Test/Binary/Windows52230ClockTest.cs" Link="Windows52230ClockTest.cs" />
     <Compile Include="../Lagrange.Core.Test/Binary/Windows52230HeartbeatTest.cs" Link="Windows52230HeartbeatTest.cs" />
     <Compile Include="GroupAnnouncementTest.cs" />
+    <Compile Include="SessionBridgeTest.cs" />
     <ProjectReference Include="../Lagrange.Core/Lagrange.Core.csproj" />
     <ProjectReference Include="../Lagrange.Milky/Lagrange.Milky.csproj" />
   </ItemGroup>

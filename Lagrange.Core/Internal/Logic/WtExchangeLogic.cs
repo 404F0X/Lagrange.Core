@@ -513,6 +513,20 @@ internal class WtExchangeLogic : ILogic, IDisposable
         }
     }
 
+    internal void TransportDisconnected()
+    {
+        lock (_nativeHeartBeatLock)
+        {
+            if (_disposed || !_context.IsOnline) return;
+            _context.IsOnline = false;
+            // A physical session is retired: unlike Kick's timer stop, an
+            // already submitted reply must not arm a timer for this socket.
+            _nativeHeartBeatEnabled = false;
+            StopSsoHeartBeat();
+        }
+        _context.EventInvoker.PostEvent(new BotOfflineEvent(BotOfflineEvent.Reasons.Disconnected, null));
+    }
+
     private void StopSsoHeartBeat()
     {
         lock (_nativeHeartBeatLock)

@@ -83,43 +83,21 @@ internal abstract partial class ClientListener : IClientListener
     /// <param name="buffer"></param>
     /// <param name="timeout"></param>
     /// <returns></returns>
-    public ValueTask<int> Send(ReadOnlyMemory<byte> buffer, SocketFlags flags = SocketFlags.None, int timeout = -1)
+    public async ValueTask<int> Send(ReadOnlyMemory<byte> buffer, SocketFlags flags = SocketFlags.None,
+        int timeout = -1, CancellationToken cancellationToken = default)
     {
         try
         {
             var session = Session; // Send the data
-            if (session == null) return ValueTask.FromResult(-1);
-
-            CancellationTokenSource? userCts;
-            CancellationTokenSource? linkedCts;
-            CancellationToken token;
-            if (timeout == -1)
-            {
-                userCts = null;
-                linkedCts = null;
-                token = session.Token;
-            }
-            else
-            {
-                userCts = new CancellationTokenSource(timeout);
-                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token, userCts.Token);
-                token = linkedCts.Token;
-            }
-            
-            try
-            {
-                return session.Socket.SendAsync(buffer, flags, token);
-            }
-            finally
-            {
-                userCts?.Dispose();
-                linkedCts?.Dispose();
-            }
+            if (session == null) return -1;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(session.Token, cancellationToken);
+            if (timeout != -1) linked.CancelAfter(timeout);
+            return await session.Socket.SendAsync(buffer, flags, linked.Token);
         }
         catch (Exception e)
         {
             OnSocketError(e, buffer);
-            return ValueTask.FromResult(-1);
+            return -1;
         }
     }
 
@@ -186,6 +164,7 @@ internal abstract partial class ClientListener : IClientListener
         if (Interlocked.CompareExchange(ref Session, null, session) == session)
         {
             session.Dispose();
+            OnDisconnect();
         }
     }
 

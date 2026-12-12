@@ -87,6 +87,22 @@ internal class SsoPacker(BotContext context) : StructBase(context)
             : new BotSsoPacket(command, sequence, retCode, extra);
     }
 
+    internal void ObserveRawResponseClock(ReadOnlySpan<byte> service)
+    {
+        if (_context.Config.Protocol != Protocols.Windows || AppInfo.SubAppId != 537379411) return;
+        var packet = new BinaryPacket(service);
+        var head = packet.ReadBytes(Prefix.Int32 | Prefix.WithPrefix);
+        var reader = new BinaryPacket(head);
+        reader.Read<int>(); // sequence
+        reader.Read<int>(); // status
+        reader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix); // extra
+        reader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix); // command
+        reader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix); // cookie
+        reader.Read<int>(); // compression
+        reader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix); // reserve
+        _context.ServerClock.ObserveResponseTail(head[reader.CreateReadOnlySpan().Length..]);
+    }
+
     private void WriteSsoReservedField(ref BinaryPacket writer, SsoSecureInfo? secInfo)
     {
         Span<char> trace = stackalloc char[55];

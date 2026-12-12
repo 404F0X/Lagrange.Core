@@ -15,6 +15,7 @@ public class BotContext : IDisposable
         Keystore = keystore;
         
         EventInvoker = new EventInvoker(this);
+        SessionBridge = new BotSessionBridge(this);
         
         CacheContext = new CacheContext(this);
         PacketContext = new PacketContext(this);
@@ -33,6 +34,7 @@ public class BotContext : IDisposable
     
     public bool IsOnline { get; internal set; }
     public EventInvoker EventInvoker { get; }
+    public BotSessionBridge SessionBridge { get; }
 
     /// <summary>
     /// Sends a protocol event and parses its typed response.
@@ -97,6 +99,7 @@ public class BotContext : IDisposable
 
     public void Dispose()
     {
+        SessionBridge.StopRawRequests();
         EventInvoker.Dispose();
         SocketContext.Dispose();
         EventContext.Dispose();
