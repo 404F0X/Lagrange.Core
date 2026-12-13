@@ -22,26 +22,47 @@ internal class SocketContext : IClientListener, IDisposable
     
     private readonly BotContext _context;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
+    private readonly Windows52230LinkOwner? _nativeLink;
+    internal bool NativeLinkEnabled => _nativeLink is not null;
     
     public SocketContext(BotContext context)
     {
         _client = new CallbackClientListener(this);
         _config = context.Config;
         _context = context;
+        if (context.Config.Protocol == Protocols.Windows && context.AppInfo.SubAppId == 537379411
+            && context.PacketContext.SignProvider is IWindows52230LinkCodec { NativeLinkEnabled: true } codec)
+        {
+            _nativeLink = new Windows52230LinkOwner(codec,
+                () => unchecked((uint)context.ServiceContext.GetNewSequence()),
+                () => context.Keystore.Uid, context.PacketContext.SendNativeLinkAsync,
+                context.ServerClock, error =>
+                {
+                    context.LogError(Tag, "Native connection maintenance failed", error);
+                    OnSocketError(error, ReadOnlyMemory<byte>.Empty);
+                    _client.Disconnect();
+                });
+        }
     }
 
     public uint GetPacketLength(ReadOnlySpan<byte> header) => BinaryPrimitives.ReadUInt32BigEndian(header);
 
-    public void OnRecvPacket(ReadOnlySpan<byte> packet) => _context.PacketContext.DispatchPacket(packet);
+    public void OnRecvPacket(ReadOnlySpan<byte> packet)
+    {
+        _context.PacketContext.DispatchPacket(packet);
+        _nativeLink?.Received();
+    }
 
     public void OnDisconnect()
     {
+        _nativeLink?.Dispose();
         _context.PacketContext.StopRawRequests();
         _context.EventContext.GetLogic<WtExchangeLogic>().TransportDisconnected();
     }
 
     public void OnSocketError(Exception e, ReadOnlyMemory<byte> data)
     {
+        _nativeLink?.Dispose();
         _context.PacketContext.StopRawRequests();
     }
     
@@ -53,13 +74,21 @@ internal class SocketContext : IClientListener, IDisposable
         if (_config.GetOptimumServer) await SortServers(servers);
         bool connected = await _client.Connect(servers[0]);
         
-        if (connected) _context.LogInfo(Tag, "Connected to the server {0}", servers[0]);
+        if (connected)
+        {
+            _context.LogInfo(Tag, "Connected to the server {0}", servers[0]);
+            if (_nativeLink is not null) await _nativeLink.ConnectedAsync();
+        }
         else _context.LogError(Tag, "Failed to connect to the server {0}", null,servers[0]);
         
         return connected;
     }
     
-    public void Disconnect() => _client.Disconnect();
+    public void Disconnect()
+    {
+        _nativeLink?.Dispose();
+        _client.Disconnect();
+    }
     
     public async ValueTask<int> Send(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
     {
@@ -110,6 +139,7 @@ internal class SocketContext : IClientListener, IDisposable
     
     public void Dispose()
     {
+        _nativeLink?.Dispose();
         _client.Disconnect();
     }
 }

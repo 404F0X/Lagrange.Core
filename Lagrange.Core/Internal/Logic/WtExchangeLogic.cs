@@ -103,7 +103,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
         if (!_context.SocketContext.Connected)
         {
             await _context.SocketContext.Connect();
-            _timers[HeartBeatTag].Change(0, 2000);
+            if (!_context.SocketContext.NativeLinkEnabled) _timers[HeartBeatTag].Change(0, 2000);
         }
 
         if (_context.Keystore.WLoginSigs is { D2.Length: not 0, A2.Length: not 0 })
@@ -352,7 +352,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
         if (!_context.SocketContext.Connected)
         {
             await _context.SocketContext.Connect();
-            _timers[HeartBeatTag].Change(0, 2000);
+            if (!_context.SocketContext.NativeLinkEnabled) _timers[HeartBeatTag].Change(0, 2000);
         }
 
         var result = await _context.EventContext.SendEvent<UinResolveEventResp>(new UinResolveEventReq(qid));

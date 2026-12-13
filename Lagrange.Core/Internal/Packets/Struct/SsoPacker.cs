@@ -67,6 +67,13 @@ internal class SsoPacker(BotContext context) : StructBase(context)
         int retCode = headReader.Read<int>();
         string extra = headReader.ReadString(Prefix.Int32 | Prefix.WithPrefix);
         string command = headReader.ReadString(Prefix.Int32 | Prefix.WithPrefix);
+        if (command == KickPacketDiagnostic.KickCommand && _context.Config.KickPacketObserver is { } observer)
+        {
+            // Preserve the full header, unknown fields and compressed body before
+            // any later parse/dispatch can discard them or trigger host shutdown.
+            try { observer(new(command, sequence, DateTimeOffset.UtcNow, data.ToArray())); }
+            catch (Exception) { /* Diagnostics must not alter packet processing. */ }
+        }
         var msgCookie = headReader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix);
         int dataFlag = headReader.Read<int>();
         var reserveField = headReader.ReadBytes(Prefix.Int32 | Prefix.WithPrefix);

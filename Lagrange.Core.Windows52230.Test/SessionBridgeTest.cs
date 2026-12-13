@@ -59,6 +59,32 @@ public class SessionBridgeTest
     }
 
     [Test]
+    public void NativeLinkKeepsOneAssociationPerCommandAndRetiredAliveUsesOrdinaryDispatch()
+    {
+        using var bot = Bot();
+        int aliveCompletions = 0, timeCompletions = 0;
+        bot.PacketContext.RegisterNativeLinkRequest(1, "Client.CorrectTime", _ => timeCompletions++);
+        for (int sequence = 2; sequence <= 1000; sequence++)
+            bot.PacketContext.RegisterNativeLinkRequest(sequence, "Heartbeat.Alive", _ => aliveCompletions++);
+        var field = typeof(Lagrange.Core.Internal.Context.PacketContext).GetField("_nativeLinkPending",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var pending = (System.Collections.IDictionary)field.GetValue(bot.PacketContext)!;
+        Assert.That(pending.Count, Is.EqualTo(2));
+        Assert.That(pending.Contains(1) && pending.Contains(1000), Is.True);
+        var (retiredAlive, _) = Reply(2, "Heartbeat.Alive", FirstKey, body: []);
+        bot.PacketContext.DispatchPacket(retiredAlive);
+        Assert.That(aliveCompletions, Is.Zero);
+        Assert.That(pending.Count, Is.EqualTo(2));
+        var (currentAlive, _) = Reply(1000, "Heartbeat.Alive", FirstKey, body: []);
+        bot.PacketContext.DispatchPacket(currentAlive);
+        Assert.That(aliveCompletions, Is.EqualTo(1));
+        Assert.That(timeCompletions, Is.Zero);
+        Assert.That(pending.Count, Is.EqualTo(1));
+        bot.SessionBridge.StopRawRequests();
+        Assert.That(pending.Count, Is.Zero);
+    }
+
+    [Test]
     public async Task RawReplyPreservesEncryptedFrameAndNonzeroStatusBody()
     {
         using var bot = Bot();

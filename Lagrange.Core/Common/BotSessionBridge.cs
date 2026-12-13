@@ -17,6 +17,7 @@ public sealed class BotSessionBridge
 
     internal BotSessionBridge(BotContext context) => _context = context;
     public long ServerSeconds => checked((long)_context.ServerClock.Seconds());
+    public BotClockSnapshot ClockSnapshot => _context.ServerClock.Snapshot;
     public uint ReserveSequence() => unchecked((uint)_context.ServiceContext.GetNewSequence());
     public Task<BotRawRequest> SendRawRequestAsync(uint sequence, ReadOnlyMemory<byte> frame,
         CancellationToken cancellationToken = default) =>

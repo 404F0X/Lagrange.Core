@@ -64,6 +64,17 @@ public class BotConfig
     [JsonIgnore]
     public Action<ServerPacketFailureDiagnostic>? ServerPacketFailureObserver { get; init; }
 
+    /// <summary>Optional private copy of the complete decrypted KickNT SSO frame,
+    /// observed before protobuf parsing. Observer failures do not affect processing.</summary>
+    [JsonIgnore]
+    public Action<KickPacketDiagnostic>? KickPacketObserver { get; init; }
+
+    /// <summary>Metadata for every Core event request submitted to the packet transport,
+    /// including unsigned commands. This is submission, not socket-send confirmation;
+    /// raw SessionBridge requests are observed by their caller. Contains no packet body.</summary>
+    [JsonIgnore]
+    public Action<OutgoingPacketDiagnostic>? OutgoingPacketObserver { get; init; }
+
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();

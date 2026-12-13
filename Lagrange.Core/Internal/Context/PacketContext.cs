@@ -12,6 +12,7 @@ internal class PacketContext
 {
     private readonly ConcurrentDictionary<int, SsoPacketValueTaskSource> _pendingTasks = new();
     private readonly Dictionary<int, TaskCompletionSource<ReadOnlyMemory<byte>>> _rawPending = new();
+    private readonly Dictionary<int, (string Command, Action<ReadOnlyMemory<byte>> Complete)> _nativeLinkPending = new();
     private bool _rawStopped;
 
     private readonly BotKeystore _keystore;
@@ -93,6 +94,7 @@ internal class PacketContext
     public void DispatchPacket(ReadOnlySpan<byte> buffer)
     {
         var service = _servicePacker.Parse(buffer);
+        if (TryDispatchNativeLinkReply(service)) return;
         if (TryDispatchRawReply(buffer, service)) return;
         var sso = _ssoPacker.Parse(service);
 
@@ -136,12 +138,70 @@ internal class PacketContext
         return new(sequence, pending.Task);
     }
 
+    internal async Task SendNativeLinkAsync(uint sequence, string command, ReadOnlyMemory<byte> frame,
+        Action<ReadOnlyMemory<byte>> complete)
+    {
+        if (frame.Length < 4 || BinaryPrimitives.ReadUInt32BigEndian(frame.Span) != frame.Length)
+            throw new ArgumentException("NATIVE_LINK_FRAME_LENGTH");
+        if (command is not (Windows52230LinkOwner.Alive or Windows52230LinkOwner.CorrectTime))
+            throw new ArgumentException("NATIVE_LINK_COMMAND");
+        int signedSequence = unchecked((int)sequence);
+        RegisterNativeLinkRequest(signedSequence, command, complete);
+        try
+        {
+            // Both native control request bodies are the fixed four bytes 00000004.
+            try { _context.Config.OutgoingPacketObserver?.Invoke(new(command, signedSequence, 4, DateTimeOffset.UtcNow)); }
+            catch { /* Observation cannot alter submission. */ }
+            await _context.SocketContext.Send(frame);
+        }
+        catch
+        {
+            lock (_context.SessionBridge.Gate) _nativeLinkPending.Remove(signedSequence);
+            throw;
+        }
+    }
+
+    internal void RegisterNativeLinkRequest(int sequence, string command, Action<ReadOnlyMemory<byte>> complete)
+    {
+        lock (_context.SessionBridge.Gate)
+        {
+            if (_rawStopped) throw new InvalidOperationException("RAW_SSO_STOPPED");
+            if (_pendingTasks.ContainsKey(sequence) || _rawPending.ContainsKey(sequence)
+                || _nativeLinkPending.ContainsKey(sequence))
+                throw new InvalidOperationException("RAW_SSO_SEQUENCE_PENDING");
+            // Keep one association per command. Retired Alive replies use the
+            // ordinary AliveService parser, whose incoming event has no handler.
+            // CorrectTime retains its single association after the time claim
+            // expires so that a late body is consumed without another update.
+            foreach (var previous in _nativeLinkPending.Where(row => row.Value.Command == command)
+                         .Select(row => row.Key).ToArray())
+                _nativeLinkPending.Remove(previous);
+            _nativeLinkPending.Add(sequence, (command, complete));
+        }
+    }
+
+    private bool TryDispatchNativeLinkReply(ReadOnlySpan<byte> service)
+    {
+        if (service.Length < 8) return false;
+        int sequence = BinaryPrimitives.ReadInt32BigEndian(service[4..]);
+        lock (_context.SessionBridge.Gate)
+        {
+            if (!_nativeLinkPending.TryGetValue(sequence, out var pending)) return false;
+            // Same one header writer as SDK raw replies, before the CorrectTime body.
+            _ssoPacker.ObserveRawResponseClock(service);
+            var body = Windows52230LinkReply.Payload(service, pending.Command);
+            pending.Complete(body);
+            _nativeLinkPending.Remove(sequence);
+            return true;
+        }
+    }
+
     internal TaskCompletionSource<ReadOnlyMemory<byte>> RegisterRawRequest(int sequence)
     {
         lock (_context.SessionBridge.Gate)
         {
             if (_rawStopped) throw new InvalidOperationException("RAW_SSO_STOPPED");
-            if (_pendingTasks.ContainsKey(sequence) || _rawPending.ContainsKey(sequence))
+            if (_pendingTasks.ContainsKey(sequence) || _rawPending.ContainsKey(sequence) || _nativeLinkPending.ContainsKey(sequence))
                 throw new InvalidOperationException("RAW_SSO_SEQUENCE_PENDING");
             var pending = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
             _rawPending.Add(sequence, pending);
@@ -190,6 +250,7 @@ internal class PacketContext
             _rawStopped = true;
             foreach (var pending in _rawPending.Values) pending.TrySetCanceled();
             _rawPending.Clear();
+            _nativeLinkPending.Clear();
         }
     }
 }

@@ -28,6 +28,11 @@ internal class EventContext : IDisposable
         {
             await HandleOutgoingEvent(@event);
             var (frame, attribute) = await _context.ServiceContext.Resolve(@event);
+            if (_context.Config.OutgoingPacketObserver is { } observer)
+            {
+                try { observer(new(frame.Command, frame.Sequence, frame.Data.Length, DateTimeOffset.UtcNow)); }
+                catch (Exception) { /* Diagnostics must not alter request submission. */ }
+            }
             var @return = await _context.PacketContext.SendPacket(frame, attribute);
             var resolved = await _context.ServiceContext.Resolve(@return);
 
@@ -111,7 +116,7 @@ internal class EventContext : IDisposable
             if (_context.Config.ServerPacketFailureObserver is { } observer)
             {
                 // Observation must not change the existing catch/log/return behavior.
-                try { observer(Lagrange.Core.Common.ServerPacketFailureDiagnostic.Capture(packet.Command, packet.Sequence, e)); }
+                try { observer(Lagrange.Core.Common.ServerPacketFailureDiagnostic.Capture(packet.Command, packet.Sequence, e, packet.Data)); }
                 catch (Exception) { }
             }
             _context.LogError(Tag, "Handle {0} server packet failed", e, packet.Command);
