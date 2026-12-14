@@ -22,6 +22,9 @@ public sealed class BotSessionBridge
     public Task<BotRawRequest> SendRawRequestAsync(uint sequence, ReadOnlyMemory<byte> frame,
         CancellationToken cancellationToken = default) =>
         _context.PacketContext.SendRawRequestAsync(sequence, frame, cancellationToken);
+    public Task<BotRawRequest> SendRawRequestAsync(uint sequence, string command, ReadOnlyMemory<byte> frame,
+        CancellationToken cancellationToken = default) =>
+        _context.PacketContext.SendRawRequestAsync(sequence, command, frame, cancellationToken);
     public void StopRawRequests() => _context.PacketContext.StopRawRequests();
 
     public BotSessionTickets CaptureTickets()

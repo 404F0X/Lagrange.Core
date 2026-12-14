@@ -144,7 +144,7 @@ internal static class WindowsConfigPushCodec
         output.Write(bytes);
     }
 
-    private ref struct Reader(ReadOnlySpan<byte> input)
+    internal ref struct Reader(ReadOnlySpan<byte> input)
     {
         private ReadOnlySpan<byte> _remaining = input;
         private static readonly UTF8Encoding Utf8 = new(false, true);

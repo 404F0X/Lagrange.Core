@@ -20,6 +20,7 @@ internal class PacketContext
     private readonly ServicePacker _servicePacker;
 
     internal readonly BotSignProvider SignProvider;
+    internal WindowsOverloadState Overload { get; } = new();
 
     private readonly BotContext _context;
 
@@ -69,6 +70,8 @@ internal class PacketContext
     {
         ReadOnlyMemory<byte> frame;
 
+        ThrowIfOverloaded(packet.Command, packet.Sequence);
+
         var secInfo = SignProvider.IsWhiteListCommand(packet.Command)
             ? await SignProvider.GetSecSign(_keystore.Uin, packet.Command, packet.Sequence, packet.Data)
             : null;
@@ -100,6 +103,17 @@ internal class PacketContext
         }
 
         return frame;
+    }
+
+    private void ThrowIfOverloaded(string command, int sequence)
+    {
+        if (!Windows52230HeartbeatState.IsTarget(_context)) return;
+        try { Overload.ThrowIfBlocked(command); }
+        catch (WindowsServerOverloadException)
+        {
+            _context.LogInfo("WindowsOverload", "Blocked: sequence={0}", sequence);
+            throw;
+        }
     }
 
     internal async Task SendOneWayPacket(BotSsoPacket packet, ServiceAttribute options)
@@ -142,18 +156,28 @@ internal class PacketContext
                 tcs.SetResult(sso);
             }
         }
+        else if (Windows52230HeartbeatState.IsTarget(_context) && sso.Command == "OverLoadPush.notify")
+        {
+            // This consumer is synchronous and mutates ordered incremental rules.
+            // Finish it on the receive path before dispatching the next packet.
+            _context.EventContext.HandleServerPacket(sso).GetAwaiter().GetResult();
+        }
         else
         {
             Task.Run(() => _context.EventContext.HandleServerPacket(sso));
         }
     }
 
-    internal async Task<BotRawRequest> SendRawRequestAsync(uint sequence, ReadOnlyMemory<byte> frame,
+    internal Task<BotRawRequest> SendRawRequestAsync(uint sequence, ReadOnlyMemory<byte> frame,
+        CancellationToken cancellationToken) => SendRawRequestAsync(sequence, null, frame, cancellationToken);
+
+    internal async Task<BotRawRequest> SendRawRequestAsync(uint sequence, string? command, ReadOnlyMemory<byte> frame,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (frame.Length < 4 || BinaryPrimitives.ReadUInt32BigEndian(frame.Span) != frame.Length)
             throw new ArgumentException("RAW_SSO_FRAME_LENGTH");
+        if (command is not null) ThrowIfOverloaded(command, unchecked((int)sequence));
         var pending = RegisterRawRequest(unchecked((int)sequence));
         var registration = cancellationToken.Register(() => CancelRawRequest(unchecked((int)sequence), pending));
         _ = DisposeRawRegistration(pending.Task, registration);
