@@ -84,6 +84,11 @@ public class BotConfig
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();
+
+    /// <summary>Private account/device storage for Windows 52230 synchronization
+    /// cursors and received history. Null keeps this state in memory.</summary>
+    [JsonIgnore]
+    public string? Windows52230MessageSyncDirectory { get; init; }
 }
 
 public readonly record struct Windows52230HeartbeatInputs(
