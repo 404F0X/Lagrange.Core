@@ -327,6 +327,16 @@ internal class WtLogin : StructBase
         EncryptMethod method = EncryptMethod.EM_ECDH_ST,
         bool useWtSession = false) // corrected
     {
+        if (command is 0x810 or 0x812 && _context.Config.WtLoginRequestObserver is { } observer)
+        {
+            try
+            {
+                observer(new(command == 0x810 ? "wtlogin.login" : "wtlogin.trans_emp",
+                    Keystore.Uin, DateTimeOffset.UtcNow, payload.ToArray()));
+            }
+            catch (Exception) { /* Private observation cannot change WT encryption. */ }
+        }
+
         ReadOnlySpan<byte> key;
 
         switch (method)

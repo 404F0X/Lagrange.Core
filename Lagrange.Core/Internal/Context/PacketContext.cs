@@ -70,6 +70,9 @@ internal class PacketContext
     internal async Task<ReadOnlyMemory<byte>> EncodePacketAsync(BotSsoPacket packet, ServiceAttribute options)
     {
         ReadOnlyMemory<byte> frame;
+        var wtObserver = packet.Command is "wtlogin.login" or "wtlogin.trans_emp"
+            ? _context.Config.WtLoginPacketObserver : null;
+        byte[]? wtSso = null;
 
         ThrowIfOverloaded(packet.Command, packet.Sequence);
 
@@ -89,18 +92,34 @@ internal class PacketContext
                 case RequestType.D2Auth:
                 {
                     var sso = _ssoPacker.BuildProtocol12(packet, secInfo, nativeProfile);
+                    if (wtObserver is not null)
+                    {
+                        try { wtSso = sso.CreateReadOnlySpan().ToArray(); }
+                        catch (Exception) { /* Private observation cannot change encoding. */ }
+                    }
                     frame = _servicePacker.BuildProtocol12(sso, options);
                     break;
                 }
                 case RequestType.Simple:
                 {
                     var sso = _ssoPacker.BuildProtocol13(packet, secInfo, nativeProfile);
+                    if (wtObserver is not null)
+                    {
+                        try { wtSso = sso.CreateReadOnlySpan().ToArray(); }
+                        catch (Exception) { /* Private observation cannot change encoding. */ }
+                    }
                     frame = _servicePacker.BuildProtocol13(packet, sso, options);
                     break;
                 }
                 default:
                     throw new InvalidOperationException($"Unknown RequestType: {options.RequestType}");
             }
+        }
+
+        if (wtSso is not null)
+        {
+            try { wtObserver!(new(packet.Command, packet.Sequence, DateTimeOffset.UtcNow, wtSso, frame.ToArray())); }
+            catch (Exception) { /* Private observation cannot change the socket frame. */ }
         }
 
         return frame;

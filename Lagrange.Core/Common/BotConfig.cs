@@ -86,6 +86,16 @@ public class BotConfig
     [JsonIgnore]
     public Action<WtLoginFailureDiagnostic>? WtLoginFailureObserver { get; init; }
 
+    /// <summary>Optional private WT login/trans_emp payload before WT encryption.
+    /// Observer failures cannot change request generation.</summary>
+    [JsonIgnore]
+    public Action<WtLoginRequestDiagnostic>? WtLoginRequestObserver { get; init; }
+
+    /// <summary>Optional private serialized SSO and final wire frame for wtlogin.login
+    /// and wtlogin.trans_emp only. Observer failures cannot change request generation.</summary>
+    [JsonIgnore]
+    public Action<WtLoginPacketDiagnostic>? WtLoginPacketObserver { get; init; }
+
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();
