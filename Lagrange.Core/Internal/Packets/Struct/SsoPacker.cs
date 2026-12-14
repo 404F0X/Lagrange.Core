@@ -14,21 +14,24 @@ internal class SsoPacker(BotContext context) : StructBase(context)
     private readonly Lazy<string> _guid = new(() => Convert.ToHexString(context.Keystore.Guid).ToLowerInvariant());
     private readonly BotContext _context = context;
 
-    public BinaryPacket BuildProtocol12(BotSsoPacket sso, SsoSecureInfo? secInfo)
+    public BinaryPacket BuildProtocol12(BotSsoPacket sso, SsoSecureInfo? secInfo,
+        Windows52230RequestProfile? nativeProfile = null)
     {
         var head = new BinaryPacket(stackalloc byte[0x200]);
         
         head.Write(sso.Sequence); // sequence
-        head.Write(AppInfo.SubAppId); // subAppId
-        head.Write(2052); // unknown
-        head.Write([0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        head.Write(nativeProfile?.HeadField8 ?? unchecked((uint)AppInfo.SubAppId));
+        head.Write(nativeProfile?.HeadField12 ?? 2052u);
+        head.Write(nativeProfile is null
+            ? [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+            : nativeProfile.FixedHeader.Span);
         head.Write(Keystore.WLoginSigs.A2, Prefix.Int32 | Prefix.WithPrefix); // tgt
         head.Write(sso.Command, Prefix.Int32 | Prefix.WithPrefix); // command
         head.Write(ReadOnlySpan<byte>.Empty, Prefix.Int32 | Prefix.WithPrefix); // message_cookies
         head.Write(_guid.Value, Prefix.Int32 | Prefix.WithPrefix); // guid
         head.Write(ReadOnlySpan<byte>.Empty, Prefix.Int32 | Prefix.WithPrefix);
-        head.Write(AppInfo.CurrentVersion, Prefix.Int16 | Prefix.WithPrefix);
-        WriteSsoReservedField(ref head, secInfo);
+        head.Write(nativeProfile?.HeadVersion ?? AppInfo.CurrentVersion, Prefix.Int16 | Prefix.WithPrefix);
+        WriteSsoReservedField(ref head, secInfo, nativeProfile);
         
         var headSpan = head.CreateReadOnlySpan();
         var result = new BinaryPacket(headSpan.Length + sso.Data.Length + 2 * 4); // 2 * 4 for the length of the payload
@@ -39,13 +42,14 @@ internal class SsoPacker(BotContext context) : StructBase(context)
         return result;
     }
     
-    public BinaryPacket BuildProtocol13(BotSsoPacket sso, SsoSecureInfo? secInfo)
+    public BinaryPacket BuildProtocol13(BotSsoPacket sso, SsoSecureInfo? secInfo,
+        Windows52230RequestProfile? nativeProfile = null)
     {
         var head = new BinaryPacket(stackalloc byte[0x200]);
         
         head.Write(sso.Command, Prefix.Int32 | Prefix.WithPrefix); // command
         head.Write(ReadOnlySpan<byte>.Empty, Prefix.Int32 | Prefix.WithPrefix); // message_cookies
-        WriteSsoReservedField(ref head, secInfo);
+        WriteSsoReservedField(ref head, secInfo, nativeProfile);
         
         var headSpan = head.CreateReadOnlySpan();
         var result = new BinaryPacket(headSpan.Length + sso.Data.Length + 2 * 4); // 2 * 4 for the length of the payload
@@ -110,8 +114,14 @@ internal class SsoPacker(BotContext context) : StructBase(context)
         _context.ServerClock.ObserveResponseTail(head[reader.CreateReadOnlySpan().Length..]);
     }
 
-    private void WriteSsoReservedField(ref BinaryPacket writer, SsoSecureInfo? secInfo)
+    private void WriteSsoReservedField(ref BinaryPacket writer, SsoSecureInfo? secInfo,
+        Windows52230RequestProfile? nativeProfile)
     {
+        if (nativeProfile is not null)
+        {
+            writer.Write(nativeProfile.Reserve.Span, Prefix.Int32 | Prefix.WithPrefix);
+            return;
+        }
         Span<char> trace = stackalloc char[55];
 
         trace[0] = '0';

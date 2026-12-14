@@ -49,33 +49,7 @@ internal class PacketContext
         {
             try
             {
-                ReadOnlyMemory<byte> frame;
-
-                var secInfo = SignProvider.IsWhiteListCommand(packet.Command)
-                    ? await SignProvider.GetSecSign(_keystore.Uin, packet.Command, packet.Sequence, packet.Data)
-                    : null;
-                // One credential generation for inner A2 and outer D2/key.
-                // The potentially reentrant SIGN call stays outside this gate.
-                lock (_context.SessionBridge.Gate)
-                {
-                    switch (options.RequestType)
-                    {
-                        case RequestType.D2Auth:
-                        {
-                            var sso = _ssoPacker.BuildProtocol12(packet, secInfo);
-                            frame = _servicePacker.BuildProtocol12(sso, options);
-                            break;
-                        }
-                        case RequestType.Simple:
-                        {
-                            var sso = _ssoPacker.BuildProtocol13(packet, secInfo);
-                            frame = _servicePacker.BuildProtocol13(packet, sso, options);
-                            break;
-                        }
-                        default:
-                            throw new InvalidOperationException($"Unknown RequestType: {options.RequestType}");
-                    }
-                }
+                var frame = await EncodePacketAsync(packet, options);
 
                 await _context.SocketContext.Send(frame);
             }
@@ -89,6 +63,56 @@ internal class PacketContext
         });
 
         return new ValueTask<BotSsoPacket>(tcs, 0);
+    }
+
+    internal async Task<ReadOnlyMemory<byte>> EncodePacketAsync(BotSsoPacket packet, ServiceAttribute options)
+    {
+        ReadOnlyMemory<byte> frame;
+
+        var secInfo = SignProvider.IsWhiteListCommand(packet.Command)
+            ? await SignProvider.GetSecSign(_keystore.Uin, packet.Command, packet.Sequence, packet.Data)
+            : null;
+        var nativeProfile = Windows52230HeartbeatState.IsTarget(_context)
+            && SignProvider is IWindows52230RequestProfile { NativeRequestProfileEnabled: true } producer
+                ? await producer.GetNativeRequestProfile(secInfo, _keystore.Uid)
+                : null;
+        // One credential generation for inner A2 and outer D2/key.
+        // The potentially reentrant SIGN call stays outside this gate.
+        lock (_context.SessionBridge.Gate)
+        {
+            switch (options.RequestType)
+            {
+                case RequestType.D2Auth:
+                {
+                    var sso = _ssoPacker.BuildProtocol12(packet, secInfo, nativeProfile);
+                    frame = _servicePacker.BuildProtocol12(sso, options);
+                    break;
+                }
+                case RequestType.Simple:
+                {
+                    var sso = _ssoPacker.BuildProtocol13(packet, secInfo, nativeProfile);
+                    frame = _servicePacker.BuildProtocol13(packet, sso, options);
+                    break;
+                }
+                default:
+                    throw new InvalidOperationException($"Unknown RequestType: {options.RequestType}");
+            }
+        }
+
+        return frame;
+    }
+
+    internal async Task SendOneWayPacket(BotSsoPacket packet, ServiceAttribute options)
+    {
+        try
+        {
+            _context.Config.OutgoingPacketObserver?.Invoke(
+                new(packet.Command, packet.Sequence, packet.Data.Length, DateTimeOffset.UtcNow));
+        }
+        catch (Exception) { /* Observation cannot change submission. */ }
+        var frame = await EncodePacketAsync(packet, options);
+        using var sending = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await _context.SocketContext.Send(frame, sending.Token);
     }
 
     public void DispatchPacket(ReadOnlySpan<byte> buffer)
