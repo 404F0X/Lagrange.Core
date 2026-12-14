@@ -1,8 +1,10 @@
 ﻿using System.Collections.Frozen;
 using Lagrange.Core.Common.Entity;
+using Lagrange.Core.Common;
 using Lagrange.Core.Events;
 using Lagrange.Core.Exceptions;
 using Lagrange.Core.Internal.Logic;
+using Lagrange.Core.Internal.Events.System;
 
 namespace Lagrange.Core.Internal.Context;
 
@@ -33,8 +35,11 @@ internal class EventContext : IDisposable
                 try { observer(new(frame.Command, frame.Sequence, frame.Data.Length, DateTimeOffset.UtcNow)); }
                 catch (Exception) { /* Diagnostics must not alter request submission. */ }
             }
-            var @return = await _context.PacketContext.SendPacket(frame, attribute);
-            var resolved = await _context.ServiceContext.Resolve(@return);
+            var sync = Windows52230HeartbeatState.IsTarget(_context) ? @event as InfoSyncEventReq : null;
+            var ordered = sync is null ? null : _context.EventContext.GetLogic<MessageSyncLogic>().OrderedResponse(sync);
+            var @return = await _context.PacketContext.SendPacket(frame, attribute, ordered,
+                sync is null ? null : () => _context.EventContext.GetLogic<MessageSyncLogic>().ValidateRequest(sync));
+            var resolved = sync?.ObservedResponse ?? await _context.ServiceContext.Resolve(@return);
 
             var result = resolved as T ?? throw new LagrangeException($"The event type is not the same as the expected type. Expected: {typeof(T)}, Actual: {resolved.GetType()}");
             await HandleIncomingEvent(result);

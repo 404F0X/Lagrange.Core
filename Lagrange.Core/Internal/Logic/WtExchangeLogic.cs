@@ -82,6 +82,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
                 _context.EventInvoker.PostEvent(new BotOfflineEvent(BotOfflineEvent.Reasons.Kicked, (kick.TipsTitle, kick.TipsInfo)));
                 _context.IsOnline = false;
                 StopSsoHeartBeat();
+                StopMessageSync();
 
                 await _context.EventContext.SendEvent<SsoUnregisterEventResp>(new SsoUnregisterEventReq());
                 break;
@@ -118,6 +119,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     public async Task<bool> Logout()
     {
+        StopMessageSync();
         if (_nativeHeartBeat != null) StopSsoHeartBeat();
         if (_context.IsOnline)
         {
@@ -406,8 +408,10 @@ internal class WtExchangeLogic : ILogic, IDisposable
     {
         try
         {
-            var infoSync = await _context.EventContext.SendEvent<InfoSyncEventResp>(new InfoSyncEventReq());
-            if (infoSync.Message == "register success")
+            var infoSync = Windows52230HeartbeatState.IsTarget(_context)
+                ? await _context.EventContext.GetLogic<MessageSyncLogic>().Register(_token ?? CancellationToken.None)
+                : await _context.EventContext.SendEvent<InfoSyncEventResp>(new InfoSyncEventReq());
+            if (infoSync?.Message == "register success")
             {
                 _context.EventInvoker.PostEvent(new BotOnlineEvent(BotOnlineEvent.Reasons.Login));
                 _context.IsOnline = true;
@@ -515,6 +519,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     internal void TransportDisconnected()
     {
+        StopMessageSync();
         lock (_nativeHeartBeatLock)
         {
             if (_disposed || !_context.IsOnline) return;
@@ -525,6 +530,12 @@ internal class WtExchangeLogic : ILogic, IDisposable
             StopSsoHeartBeat();
         }
         _context.EventInvoker.PostEvent(new BotOfflineEvent(BotOfflineEvent.Reasons.Disconnected, null));
+    }
+
+    private void StopMessageSync()
+    {
+        if (Windows52230HeartbeatState.IsTarget(_context))
+            _context.EventContext.GetLogic<MessageSyncLogic>().Stop();
     }
 
     private void StopSsoHeartBeat()

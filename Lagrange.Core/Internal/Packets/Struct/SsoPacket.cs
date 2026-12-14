@@ -5,6 +5,7 @@ namespace Lagrange.Core.Internal.Packets.Struct;
 
 internal class SsoPacketValueTaskSource : IValueTaskSource<BotSsoPacket>
 {
+    internal Action<BotSsoPacket>? OrderedResponse { get; init; }
     private ManualResetValueTaskSourceCore<BotSsoPacket> _core = new()
     {
         RunContinuationsAsynchronously = true,

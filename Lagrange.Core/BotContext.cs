@@ -3,6 +3,7 @@ using Lagrange.Core.Common;
 using Lagrange.Core.Events;
 using Lagrange.Core.Events.EventArgs;
 using Lagrange.Core.Internal.Context;
+using Lagrange.Core.Internal.Logic;
 
 namespace Lagrange.Core;
 
@@ -35,6 +36,8 @@ public class BotContext : IDisposable
     public bool IsOnline { get; internal set; }
     public EventInvoker EventInvoker { get; }
     public BotSessionBridge SessionBridge { get; }
+    public Windows52230MsgSyncParameters? MessageSyncParameters =>
+        EventContext.GetLogic<MessageSyncLogic>().Parameters;
 
     /// <summary>
     /// Sends a protocol event and parses its typed response.

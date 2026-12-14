@@ -41,9 +41,10 @@ internal class PacketContext
         SignProvider.Context = context; // Initialize the sign provider with the context
     }
 
-    public ValueTask<BotSsoPacket> SendPacket(BotSsoPacket packet, ServiceAttribute options)
+    public ValueTask<BotSsoPacket> SendPacket(BotSsoPacket packet, ServiceAttribute options,
+        Action<BotSsoPacket>? orderedResponse = null, Action? validateSubmission = null)
     {
-        var tcs = new SsoPacketValueTaskSource();
+        var tcs = new SsoPacketValueTaskSource { OrderedResponse = orderedResponse };
         _pendingTasks.TryAdd(packet.Sequence, tcs);
 
         Task.Run(async () => // Schedule the task to the ThreadPool
@@ -51,7 +52,7 @@ internal class PacketContext
             try
             {
                 var frame = await EncodePacketAsync(packet, options);
-
+                validateSubmission?.Invoke();
                 await _context.SocketContext.Send(frame);
             }
             catch (Exception e)
@@ -146,20 +147,27 @@ internal class PacketContext
 
         if (_pendingTasks.TryRemove(sso.Sequence, out var tcs))
         {
-            if (sso is { RetCode: not 0, Extra: var extra })
+            try
             {
-                string msg = $"Packet '{sso.Command}' returns {sso.RetCode} with seq: {sso.Sequence}, extra: {extra}";
-                tcs.SetException(new SsoResponseException(sso.RetCode, msg));
+                tcs.OrderedResponse?.Invoke(sso);
+                if (sso is { RetCode: not 0, Extra: var extra })
+                {
+                    string msg = $"Packet '{sso.Command}' returns {sso.RetCode} with seq: {sso.Sequence}, extra: {extra}";
+                    tcs.SetException(new SsoResponseException(sso.RetCode, msg));
+                }
+                else tcs.SetResult(sso);
             }
-            else
+            catch (Exception error)
             {
-                tcs.SetResult(sso);
+                tcs.SetException(error);
             }
         }
-        else if (Windows52230HeartbeatState.IsTarget(_context) && sso.Command == "OverLoadPush.notify")
+        else if (Windows52230HeartbeatState.IsTarget(_context) && sso.Command is "OverLoadPush.notify"
+                 or "trpc.msg.register_proxy.RegisterProxy.PushParams"
+                 or "trpc.msg.register_proxy.RegisterProxy.InfoSyncPush")
         {
-            // This consumer is synchronous and mutates ordered incremental rules.
-            // Finish it on the receive path before dispatching the next packet.
+            // These synchronous consumers mutate ordered control state. Finish
+            // each before receiving another push or completing its RPC response.
             _context.EventContext.HandleServerPacket(sso).GetAwaiter().GetResult();
         }
         else

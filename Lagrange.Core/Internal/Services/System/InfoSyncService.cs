@@ -1,5 +1,6 @@
 using Lagrange.Core.Common;
 using Lagrange.Core.Internal.Events.System;
+using Lagrange.Core.Internal.Logic;
 using Lagrange.Core.Internal.Packets.System;
 using Lagrange.Core.Services;
 using Lagrange.Core.Utility;
@@ -14,7 +15,7 @@ internal class InfoSyncService : BaseService<InfoSyncEventReq, InfoSyncEventResp
     {
         var packet = new SsoInfoSyncRequest
         {
-            SyncFlag = 735,
+            SyncFlag = Windows52230HeartbeatState.IsTarget(context) ? input.MessageSyncFlags ?? 0x6DFu : 735u,
             ReqRandom = (uint)Random.Shared.Next(),
             CurActiveStatus = 2,
             GroupLastMsgTime = 0,
@@ -51,16 +52,27 @@ internal class InfoSyncService : BaseService<InfoSyncEventReq, InfoSyncEventResp
             AppState = new CurAppState { IsDelayRequest = 0, AppStatus = 0, SilenceStatus = 0 }
         };
 
+        if (Windows52230HeartbeatState.IsTarget(context))
+        {
+            if ((packet.SyncFlag & 0x40) == 0) packet.RegisterInfo = null;
+            input.SentMessageSyncFlags = packet.SyncFlag;
+            input.SentMessageSyncRandom = packet.ReqRandom;
+            context.EventContext.GetLogic<MessageSyncLogic>().BeginServiceRequest(input, packet.SyncFlag, packet.ReqRandom);
+        }
         return new ValueTask<ReadOnlyMemory<byte>>(ProtoHelper.Serialize(packet));
     }
 
     protected override ValueTask<InfoSyncEventResp> Parse(ReadOnlyMemory<byte> input, BotContext context)
     {
-        var packet = ProtoHelper.Deserialize<SsoSyncInfoResponse>(input.Span);
+        SsoSyncInfoResponse packet;
+        bool native = Windows52230HeartbeatState.IsTarget(context);
+        try { packet = ProtoHelper.Deserialize<SsoSyncInfoResponse>(input.Span); }
+        catch (Exception error) when (native) { throw new MessageSyncResponseParseException(error); }
 
-        uint? interval = Windows52230HeartbeatState.IsTarget(context)
+        uint? interval = native
             ? Windows52230HeartbeatState.RegistrationInterval(input.Span) : null;
-        return new ValueTask<InfoSyncEventResp>(new InfoSyncEventResp(packet.RegisterResponse?.Msg ?? "failed", interval));
+        return new ValueTask<InfoSyncEventResp>(new InfoSyncEventResp(packet.RegisterResponse?.Msg ?? "failed",
+            interval, packet.Result, packet.ResponseRandom));
     }
 }
 

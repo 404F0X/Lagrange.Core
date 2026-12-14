@@ -99,7 +99,7 @@ public partial class SsoInfoSyncRequest
 
     [ProtoMember(8)] public NormalConfig NormalConfig { get; set; } = new();
 
-    [ProtoMember(9)] public RegisterInfo RegisterInfo { get; set; } = new();
+    [ProtoMember(9)] public RegisterInfo? RegisterInfo { get; set; } = new();
 
     [ProtoMember(10)] public Dictionary<uint, uint> Unknown { get; set; } = new();
 
@@ -117,5 +117,11 @@ public partial class RegisterResponse
 [ProtoPackable]
 public partial class SsoSyncInfoResponse
 {
+    [ProtoMember(1)] public int Result { get; set; }
+
+    [ProtoMember(2)] public string ErrMsg { get; set; } = "";
+
+    [ProtoMember(3)] public uint ResponseRandom { get; set; }
+
     [ProtoMember(7)] public RegisterResponse? RegisterResponse { get; set; }
 }

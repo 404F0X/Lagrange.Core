@@ -12,8 +12,13 @@ internal class PushParamsService : BaseService<PushParamsEvent, PushParamsEvent>
 {
     protected override ValueTask<PushParamsEvent> Parse(ReadOnlyMemory<byte> input, BotContext context)
     {
-        var @params = ProtoHelper.Deserialize<PushParams>(input.Span);
-        
+        if (Windows52230HeartbeatState.IsTarget(context))
+            return ValueTask.FromResult(new PushParamsEvent
+            {
+                Parameters = ProtoHelper.Deserialize<Windows52230PushParams>(input.Span)
+            });
+
+        _ = ProtoHelper.Deserialize<PushParams>(input.Span);
         return ValueTask.FromResult(new PushParamsEvent());
     }
 }
