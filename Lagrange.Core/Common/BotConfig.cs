@@ -81,6 +81,11 @@ public class BotConfig
     [JsonIgnore]
     public Action<IncomingPacketDiagnostic>? IncomingPacketObserver { get; init; }
 
+    /// <summary>Optional private WT failure payload after decryption and before
+    /// TLV interpretation. Observer failures do not affect login processing.</summary>
+    [JsonIgnore]
+    public Action<WtLoginFailureDiagnostic>? WtLoginFailureObserver { get; init; }
+
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();

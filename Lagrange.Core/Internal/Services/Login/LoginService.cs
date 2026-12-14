@@ -75,6 +75,11 @@ file static class Common
         
         ushort internalCmd = reader.Read<ushort>();
         byte state = reader.Read<byte>();
+        if (state != 0 && context.Config.WtLoginFailureObserver is { } observer)
+        {
+            try { observer(new(command, internalCmd, state, DateTimeOffset.UtcNow, payload.ToArray())); }
+            catch (Exception) { /* Private observation cannot change the login result. */ }
+        }
         var tlvs = ProtocolHelper.TlvUnPack(ref reader);
 
         if (tlvs.TryGetValue(0x146, out var error))
