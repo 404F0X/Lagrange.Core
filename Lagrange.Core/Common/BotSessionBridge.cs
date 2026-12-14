@@ -1,4 +1,5 @@
 using Lagrange.Core.Events.EventArgs;
+using System.Globalization;
 
 namespace Lagrange.Core.Common;
 
@@ -13,6 +14,15 @@ public sealed class BotSessionBridge
 {
     private readonly BotContext _context;
     internal object Gate { get; } = new();
+    private string _msfDefaultUin = "";
+    internal string MsfDefaultUin { get { lock (Gate) return _msfDefaultUin; } }
+
+    // Phone confirmation sets the WT account first. MSF adopts it only after
+    // authentication, at the shared Online entry (including restored sessions).
+    internal void SetMsfDefaultUin()
+    {
+        lock (Gate) _msfDefaultUin = _context.Keystore.Uin.ToString(CultureInfo.InvariantCulture);
+    }
     internal byte[]? PreviousD2Key { get; private set; }
 
     internal BotSessionBridge(BotContext context) => _context = context;

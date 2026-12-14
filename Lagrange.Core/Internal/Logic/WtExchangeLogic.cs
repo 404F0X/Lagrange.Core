@@ -406,6 +406,7 @@ internal class WtExchangeLogic : ILogic, IDisposable
 
     private async Task<bool> Online()
     {
+        _context.SessionBridge.SetMsfDefaultUin();
         try
         {
             var infoSync = Windows52230HeartbeatState.IsTarget(_context)

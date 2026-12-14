@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Lagrange.Core.Common.Entity;
+using Lagrange.Core.Internal.Events.System;
 using System.Buffers.Binary;
 using Lagrange.Core.Services;
 using Lagrange.Core.Utility.Binary;
@@ -32,7 +33,7 @@ internal class ServicePacker(BotContext context) : StructBase(context)
         if (options.EncryptType == EncryptType.EncryptD2Key) writer.Write(Keystore.WLoginSigs.D2, Prefix.Int32 | Prefix.WithPrefix);
         else writer.Write(4);
         writer.Write((byte)0);
-        writer.Write(Keystore.Uin.ToString(), Prefix.Int32 | Prefix.WithPrefix);
+        writer.Write(OuterUin(options.Command, options), Prefix.Int32 | Prefix.WithPrefix);
         writer.Write(cipher);
         
         writer.ExitLengthBarrier<int>(true);
@@ -58,13 +59,18 @@ internal class ServicePacker(BotContext context) : StructBase(context)
         writer.Write((byte)options.EncryptType);
         writer.Write(sso.Sequence);
         writer.Write((byte)0);
-        writer.Write(Keystore.Uin.ToString(), Prefix.Int32 | Prefix.WithPrefix);
+        writer.Write(OuterUin(sso.Command, options), Prefix.Int32 | Prefix.WithPrefix);
         writer.Write(cipher);
         
         writer.ExitLengthBarrier<int>(true);
         
         return writer.ToArray();
     }
+
+    private string OuterUin(string command, ServiceAttribute options) =>
+        Windows52230HeartbeatState.IsTarget(_context) && options.EncryptType == EncryptType.EncryptEmpty
+            && command is "wtlogin.login" or "wtlogin.trans_emp"
+                ? _context.SessionBridge.MsfDefaultUin : Keystore.Uin.ToString();
 
     public ReadOnlySpan<byte> Parse(ReadOnlySpan<byte> input)
     {
