@@ -15,6 +15,11 @@ public class MentionEntity(long uin, string? display) : IMessageEntity
     
     public MentionEntity() : this(0, null) { }
 
+    internal void ResolveCached(BotContext context)
+    {
+        if (Uin == 0 && Uid != null) Uin = context.CacheContext.ResolveCachedUin(Uid);
+    }
+
     async Task IMessageEntity.Preprocess(BotContext context, BotMessage message)
     {
         if (Uin != 0)

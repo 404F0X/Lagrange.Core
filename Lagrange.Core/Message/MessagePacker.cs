@@ -13,13 +13,15 @@ internal class MessagePacker(BotContext context)
 {
     private readonly List<IMessageEntity> _factory = MessageEntityRegistry.Create();
 
-    public async Task<BotMessage> Parse(CommonMessage msg)
+    public async Task<BotMessage> Parse(CommonMessage msg, bool resolveRemote = true)
     {
         var contentHead = msg.ContentHead;
         var routingHead = msg.RoutingHead;
 
-        var contact = await ResolveContact(contentHead.Type, routingHead);
-        var receiver = await ResolveReceiver(contentHead.Type, routingHead);
+        var contact = resolveRemote ? await ResolveContact(contentHead.Type, routingHead)
+            : ResolveStoredContact(contentHead.Type, routingHead, false);
+        var receiver = resolveRemote ? await ResolveReceiver(contentHead.Type, routingHead)
+            : ResolveStoredContact(contentHead.Type, routingHead, true);
         var message = new BotMessage(contact, receiver, DateTimeOffset.Now.ToUnixTimeSeconds())
         {
             MessageId = contentHead.MsgUid, // MsgUid & 0xFFFFFFFF are the same to random
@@ -51,12 +53,41 @@ internal class MessagePacker(BotContext context)
             }
         }
 
-        foreach (var entity in message.Entities)
+        if (resolveRemote)
         {
-            await entity.Postprocess(context, message);
+            foreach (var entity in message.Entities) await entity.Postprocess(context, message);
+        }
+        else
+        {
+            for (int i = 0; i < message.Entities.Count; i++)
+            {
+                if (message.Entities[i] is not MentionEntity mention) continue;
+                mention.ResolveCached(context);
+                // A UID-only single mention cannot be represented as a Milky
+                // numeric target offline. Preserve its text, never emit @all.
+                if (mention.Uin == 0 && mention.Uid != null)
+                    message.Entities[i] = new TextEntity(mention.Display ?? "");
+            }
         }
 
         return message;
+    }
+
+    private static BotContact ResolveStoredContact(int type, RoutingHead head, bool receiver)
+    {
+        long uin = receiver ? head.ToUin : head.FromUin;
+        string uid = (receiver ? head.ToUid : head.FromUid) ?? string.Empty;
+        if (type == 166) return new BotFriend(uin, string.Empty, uid, "", "", "", new BotFriendCategory(0, "", 0, 0));
+        if (type == 141) return new BotStranger(uin, head.CommonC2C?.Name ?? "", uid,
+            "", "", 0, default, 0, null, 0, "", "", "", null)
+            { Source = head.CommonC2C?.FromTinyId ?? 0 };
+        if (type == 82)
+        {
+            var group = new BotGroup(head.Group.GroupCode, head.Group.GroupName, 0, 0, 0, null, null, null);
+            return new BotGroupMember(group, uin, uid, receiver ? "" : head.Group.GroupCard,
+                GroupMemberPermission.Member, 0, receiver ? null : head.Group.GroupCard, null, 0, 0, 0);
+        }
+        throw new NotSupportedException("UNSUPPORTED_SYNCHRONIZED_MESSAGE_TYPE");
     }
 
     private async Task<BotContact> ResolveContact(int type, RoutingHead routingHead)

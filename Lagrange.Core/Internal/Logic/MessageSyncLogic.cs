@@ -5,6 +5,7 @@ using Lagrange.Core.Events.EventArgs;
 using Lagrange.Core.Exceptions;
 using Lagrange.Core.Internal.Events.System;
 using Lagrange.Core.Internal.Packets.System;
+using Lagrange.Core.Internal.Packets.Message;
 using Lagrange.Core.Services;
 
 namespace Lagrange.Core.Internal.Logic;
@@ -15,6 +16,8 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
 {
     private const uint MessageMask = 0x40C;
     private readonly BotContext _context;
+    internal Windows52230MessageHistoryStore History { get; }
+    internal Windows52230MessageSyncData Data { get; }
     private readonly object _gate = new();
     private readonly Func<bool> _ready;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
@@ -32,6 +35,7 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
     private Task? _timerTask;
     private TaskCompletionSource<InfoSyncEventResp?>? _registration;
     private bool _stopped, _disposed;
+    private bool _historyDurable = true;
 
     public MessageSyncLogic(BotContext context) : this(context,
         () => context.SocketContext.Connected && context.Keystore.WLoginSigs.D2.Length != 0,
@@ -43,10 +47,21 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
         Action<int, uint> state)
     {
         _context = context;
+        History = new Windows52230MessageHistoryStore(context);
+        Data = new Windows52230MessageSyncData(context);
         _ready = ready;
         _delay = delay;
         _send = send;
-        _state = state;
+        _state = (syncState, error) =>
+        {
+            if (syncState is 2 or 7 && _historyDurable)
+            {
+                try { Data.Commit(); }
+                catch (IOException failure) { LogStorageFailure(failure); }
+                catch (UnauthorizedAccessException failure) { LogStorageFailure(failure); }
+            }
+            state(syncState, error);
+        };
     }
 
     internal Windows52230MsgSyncParameters? Parameters
@@ -119,6 +134,8 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
         {
             if (_disposed) throw new ObjectDisposedException(nameof(MessageSyncLogic));
             _stopped = false;
+            Data.ResetStage();
+            _historyDurable = true;
             _registration = completion;
             _ = SendRequest(new InfoSyncEventReq());
         }
@@ -177,7 +194,15 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
         }
     }
 
-    private Task SendRetry(uint mask) => SendRequest(new InfoSyncEventReq { MessageSyncFlags = mask });
+    private Task SendRetry(uint mask)
+    {
+        if (mask == 0x6DF)
+        {
+            Data.ResetStage();
+            _historyDurable = true;
+        }
+        return SendRequest(new InfoSyncEventReq { MessageSyncFlags = mask });
+    }
 
     internal Action<BotSsoPacket> OrderedResponse(InfoSyncEventReq request)
     {
@@ -249,12 +274,15 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
         }
     }
 
-    private void ObservePush(InfoSyncPush push)
+    private void ObservePush(InfoSyncPush push) => ObservePushData(push, ReadOnlyMemory<byte>.Empty);
+
+    private void ObservePushData(InfoSyncPush push, ReadOnlyMemory<byte> raw)
     {
         lock (_gate)
         {
             if (_stopped || _disposed || push.PushSeq != _requestRandom) return;
             _retryMask |= RetryMaskFor(unchecked((int)push.Result), _requestFlags);
+            if (!raw.IsEmpty) ApplyHistory(push, raw);
             uint flags = _requestFlags, failed = _retryMask;
             switch (push.PushFlag)
             {
@@ -331,8 +359,59 @@ internal sealed class MessageSyncLogic : ILogic, IDisposable
     {
         if (!Windows52230HeartbeatState.IsTarget(_context)) return ValueTask.CompletedTask;
         if (e is PushParamsEvent { Parameters: { } parameters }) Apply(parameters);
-        else if (e is InfoSyncPushEvent { Push: { } push }) ObservePush(push);
+        else if (e is InfoSyncPushEvent { Push: { } push } sync) ObservePushData(push, sync.Raw);
         return ValueTask.CompletedTask;
+    }
+
+    private void LogStorageFailure(Exception failure) =>
+        _context.LogWarning("WindowsMessageSync", "History storage failed: {0}", null, failure.GetType().Name);
+
+    private void ApplyHistory(InfoSyncPush push, ReadOnlyMemory<byte> raw)
+    {
+        var messages = new List<CommonMessage>();
+        var groups = push.Notifications.Infos;
+        var peers = push.SysNotifications?.Infos ?? [];
+        int groupIndex = 0, peerIndex = 0;
+        // Native merges the two existing lists by their current head timestamp;
+        // it preserves each list's order, including repeated group identifiers.
+        while (groupIndex < groups.Count || peerIndex < peers.Count)
+        {
+            bool group = peerIndex == peers.Count || (groupIndex < groups.Count
+                && groups[groupIndex].LastSpeakTimestamp >= peers[peerIndex].LastSpeakTimestamp);
+            if (group)
+            {
+                var batch = groups[groupIndex++];
+                foreach (var message in batch.Messages)
+                {
+                    if (message.ContentHead is not { Type: 82 } head || message.RoutingHead is not { } route) continue;
+                    route.Group ??= new CommonGroup { GroupCode = batch.GroupCode };
+                    Data.StageMessageTime(true, unchecked((ulong)head.Time));
+                    messages.Add(message);
+                }
+            }
+            else
+            {
+                foreach (var message in peers[peerIndex++].Messages)
+                {
+                    if (message.ContentHead is not { Type: 166 or 141 } head || message.RoutingHead is null) continue;
+                    Data.StageMessageTime(false, unchecked((ulong)head.Time));
+                    messages.Add(message);
+                }
+            }
+        }
+        if (push.SysNotifications is { } system) Data.StageCookies(system);
+        try
+        {
+            int added = History.Add(messages);
+            var batch = Data.RecordBatch(_requestFlags, push.PushFlag, added, raw);
+            _context.EventInvoker.PostEvent(batch);
+            _context.LogInfo("WindowsMessageSync", "History: batch={0}, stored={1}, groups={2}, peers={3}",
+                batch.BatchId, added, groups.Count, peers.Count);
+        }
+        // A durable cursor must never cover history which failed to land. Keep
+        // this round's saved cursor until a native full reset starts a new one.
+        catch (IOException failure) { _historyDurable = false; LogStorageFailure(failure); }
+        catch (UnauthorizedAccessException failure) { _historyDurable = false; LogStorageFailure(failure); }
     }
 
     private void Apply(Windows52230PushParams parameters)

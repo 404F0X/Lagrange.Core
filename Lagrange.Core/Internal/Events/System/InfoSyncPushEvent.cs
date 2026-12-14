@@ -6,4 +6,5 @@ namespace Lagrange.Core.Internal.Events.System;
 internal class InfoSyncPushEvent : ProtocolEvent
 {
     internal InfoSyncPush? Push { get; init; }
+    internal ReadOnlyMemory<byte> Raw { get; init; }
 }

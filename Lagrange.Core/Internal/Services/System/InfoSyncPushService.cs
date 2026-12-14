@@ -3,7 +3,6 @@ using Lagrange.Core.Internal.Events.System;
 using Lagrange.Core.Internal.Packets.System;
 using Lagrange.Core.Services;
 using Lagrange.Core.Utility;
-using Lagrange.Proto.Nodes;
 
 namespace Lagrange.Core.Internal.Services.System;
 
@@ -13,9 +12,8 @@ internal class InfoSyncPushService : BaseService<InfoSyncPushEvent, InfoSyncPush
 {
     protected override ValueTask<InfoSyncPushEvent> Parse(ReadOnlyMemory<byte> input, BotContext context)
     {
-        var obj = ProtoObject.Parse(input.Span);
         var push = ProtoHelper.Deserialize<InfoSyncPush>(input.Span);
         
-        return ValueTask.FromResult(new InfoSyncPushEvent { Push = push });
+        return ValueTask.FromResult(new InfoSyncPushEvent { Push = push, Raw = input.ToArray() });
     }
 }

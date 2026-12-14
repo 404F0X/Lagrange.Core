@@ -57,7 +57,9 @@ internal class InfoSyncService : BaseService<InfoSyncEventReq, InfoSyncEventResp
             if ((packet.SyncFlag & 0x40) == 0) packet.RegisterInfo = null;
             input.SentMessageSyncFlags = packet.SyncFlag;
             input.SentMessageSyncRandom = packet.ReqRandom;
-            context.EventContext.GetLogic<MessageSyncLogic>().BeginServiceRequest(input, packet.SyncFlag, packet.ReqRandom);
+            var sync = context.EventContext.GetLogic<MessageSyncLogic>();
+            sync.BeginServiceRequest(input, packet.SyncFlag, packet.ReqRandom);
+            return ValueTask.FromResult(sync.Data.Build(packet));
         }
         return new ValueTask<ReadOnlyMemory<byte>>(ProtoHelper.Serialize(packet));
     }

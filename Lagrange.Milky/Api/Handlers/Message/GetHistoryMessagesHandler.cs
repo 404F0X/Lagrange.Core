@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Lagrange.Core;
 using Lagrange.Core.Common.Interface;
+using Lagrange.Core.Message;
 using Lagrange.Milky.Api.Attributes;
 using Lagrange.Milky.Converters;
 using Lagrange.Milky.Models;
@@ -22,23 +23,34 @@ public sealed class GetHistoryMessagesHandler(BotContext lagrange, MilkyConverte
 
     public async ValueTask<MilkyApiResponse<Result>> HandleAsync(Request request, CancellationToken ct)
     {
+        var type = request.MessageScene switch
+        {
+            "friend" => MessageType.Private, "group" => MessageType.Group,
+            _ => throw new NotSupportedException()
+        };
+        ulong? synchronizedLast = _lagrange.LatestSynchronizedSequence(type, request.PeerId);
         long endSequence = request.StartMessageSeq ?? request.MessageScene switch
         {
-            "friend" => throw new NotSupportedException(), // TODO: core will be unable to retrieve the latest sequence of friend.
-            "group" => (await _lagrange.FetchGroupExtra(request.PeerId).WaitAsync(ct)).LatestMessageSequence,
+            "friend" => synchronizedLast is { } latest ? checked((long)latest) : throw new NotSupportedException(),
+            "group" => !_lagrange.IsOnline && synchronizedLast is { } latest ? checked((long)latest)
+                : (await _lagrange.FetchGroupExtra(request.PeerId).WaitAsync(ct)).LatestMessageSequence,
             _ => throw new NotSupportedException(),
         };
 
-        var messages = request.MessageScene switch
+        ulong start = (ulong)Math.Max(0, endSequence - request.Limit + 1);
+        var local = await _lagrange.GetSynchronizedMessages(type, request.PeerId, start,
+            (ulong)endSequence).WaitAsync(ct);
+        var messages = local.Count >= request.Limit || (synchronizedLast.HasValue && !_lagrange.IsOnline)
+            ? local : request.MessageScene switch
         {
             "friend" => await _lagrange.GetC2CMessage(
                 request.PeerId,
-                (ulong)Math.Max(0, endSequence - request.Limit),
+                start,
                 (ulong)endSequence
             ).WaitAsync(ct),
             "group" => await _lagrange.GetGroupMessage(
                 request.PeerId,
-                (ulong)Math.Max(0, endSequence - request.Limit),
+                start,
                 (ulong)endSequence
             ).WaitAsync(ct),
             _ => throw new NotSupportedException(),
@@ -50,8 +62,8 @@ public sealed class GetHistoryMessagesHandler(BotContext lagrange, MilkyConverte
             incomingMessages[i] = await _converter.ToIncomingMessageAsync(messages[i], ct);
         }
 
-        long? nextSequence = incomingMessages.Min(m => m.MessageSeq) - 1;
-        if (nextSequence.Value < 0) nextSequence = null;
+        long? nextSequence = incomingMessages.Length == 0 ? null : incomingMessages.Min(m => m.MessageSeq) - 1;
+        if (nextSequence < 0) nextSequence = null;
 
         return new MilkyApiResponse<Result>(new Result
         {

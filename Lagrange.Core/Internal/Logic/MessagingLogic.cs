@@ -1,6 +1,8 @@
 ﻿using Lagrange.Core.Common.Entity;
 using Lagrange.Core.Exceptions;
+using Lagrange.Core.Common;
 using Lagrange.Core.Internal.Events.Message;
+using Lagrange.Core.Internal.Events.System;
 using Lagrange.Core.Internal.Packets.Message;
 using Lagrange.Core.Message;
 using Lagrange.Core.Utility;
@@ -13,11 +15,42 @@ internal class MessagingLogic(BotContext context) : ILogic
 
     public Task<BotMessage> Parse(CommonMessage msg) => _packer.Parse(msg);
 
+    private MessageSyncLogic Sync => context.EventContext.GetLogic<MessageSyncLogic>();
+
+    public ulong? LatestSynchronizedSequence(MessageType type, long peerUin) =>
+        Windows52230HeartbeatState.IsTarget(context) ? Sync.History.LatestSequence(WireType(type), peerUin) : null;
+
+    public async Task<List<BotMessage>> GetSynchronizedMessages(MessageType type, long peerUin, ulong start, ulong end)
+    {
+        var result = new List<BotMessage>();
+        if (!Windows52230HeartbeatState.IsTarget(context)) return result;
+        foreach (var message in Sync.History.Get(WireType(type), peerUin, start, end))
+            result.Add(await _packer.Parse(message, resolveRemote: false));
+        return result;
+    }
+
+    private static int WireType(MessageType type) => type switch
+    {
+        MessageType.Group => 82, MessageType.Private => 166, MessageType.Temp => 141,
+        _ => throw new ArgumentOutOfRangeException(nameof(type))
+    };
+
+    private void RememberHistory(IEnumerable<CommonMessage> messages)
+    {
+        if (!Windows52230HeartbeatState.IsTarget(context)) return;
+        try { Sync.History.Add(messages); }
+        catch (IOException error) { context.LogWarning("WindowsMessageSync", "History storage failed: {0}", null, error.GetType().Name); }
+        catch (UnauthorizedAccessException error) { context.LogWarning("WindowsMessageSync", "History storage failed: {0}", null, error.GetType().Name); }
+    }
+
     public Task<CommonMessage> BuildFake(BotMessage msg) => _packer.BuildFake(msg);
 
     public async Task<List<BotMessage>> GetGroupMessage(long groupUin, ulong startSequence, ulong endSequence)
     {
+        if (Windows52230HeartbeatState.IsTarget(context) && Sync.History.Covers(82, groupUin, startSequence, endSequence))
+            return await GetSynchronizedMessages(MessageType.Group, groupUin, startSequence, endSequence);
         var result = await context.EventContext.SendEvent<GetGroupMessageEventResp>(new GetGroupMessageEventReq(groupUin, startSequence, endSequence));
+        RememberHistory(result.Chains);
         var messages = new List<BotMessage>(result.Chains.Count);
         foreach (var chain in result.Chains) messages.Add(await Parse(chain));
         return messages;
@@ -34,8 +67,11 @@ internal class MessagingLogic(BotContext context) : ILogic
 
     public async Task<List<BotMessage>> GetC2CMessage(long peerUin, ulong startSequence, ulong endSequence)
     {
+        if (Windows52230HeartbeatState.IsTarget(context) && Sync.History.Covers(166, peerUin, startSequence, endSequence))
+            return await GetSynchronizedMessages(MessageType.Private, peerUin, startSequence, endSequence);
         string peerUid = context.CacheContext.ResolveCachedUid(peerUin) ?? throw new InvalidTargetException(peerUin);
         var result = await context.EventContext.SendEvent<GetC2CMessageEventResp>(new GetC2CMessageEventReq(peerUid, startSequence, endSequence));
+        RememberHistory(result.Chains);
         var messages = new List<BotMessage>(result.Chains.Count);
         foreach (var chain in result.Chains) messages.Add(await Parse(chain));
         return messages;

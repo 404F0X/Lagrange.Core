@@ -20,7 +20,7 @@ internal partial class InfoSyncPush
 
     [ProtoMember(7)] public GroupSystemNotifications Notifications { get; set; } = new();
     
-    [ProtoMember(8)] public SystemNotifications SysNotifications { get; set; } = new();
+    [ProtoMember(8)] public SystemNotifications? SysNotifications { get; set; }
     
     [ProtoMember(10)] public uint UseInitCacheData { get; set; }
 
@@ -52,7 +52,7 @@ internal partial class GroupNode
     
     [ProtoMember(9)] public string PeerName { get; set; } = string.Empty;
     
-    [ProtoMember(10)] public ulong LongestMsgSeq { get; set; }
+    [ProtoMember(10)] public int LongestMsgSeq { get; set; }
     
     [ProtoMember(11)] public ulong UinFlagEx2 { get; set; }
     
@@ -63,6 +63,7 @@ internal partial class GroupNode
     [ProtoMember(14)] public uint Random { get; set; }
     
     [ProtoMember(15)] public uint NeedToCheckSeqOnAioOpen { get; set; }
+    [ProtoMember(16)] public ulong Field16 { get; set; }
 }
 
 
@@ -81,7 +82,8 @@ internal partial class GroupSystemNotifications
 [ProtoPackable]
 internal partial class SystemNotifications
 {
-    // Field 3 and Field 5 is timestamp, IDK
+    [ProtoMember(3)] public byte[] CurrentCookie { get; set; } = [];
+    [ProtoMember(5)] public byte[] LastCookie { get; set; } = [];
     
     [ProtoMember(4)] public List<SystemNotificationsInfo> Infos { get; set; } = [];
 }
@@ -89,6 +91,8 @@ internal partial class SystemNotifications
 [ProtoPackable]
 internal partial class GroupSystemNotificationsInfo
 {
+    [ProtoMember(1)] public int Result { get; set; }
+    [ProtoMember(2)] public string Error { get; set; } = "";
     [ProtoMember(3)] public long GroupCode { get; set; }
     
     [ProtoMember(4)] public uint StartSeq { get; set; }
@@ -96,6 +100,7 @@ internal partial class GroupSystemNotificationsInfo
     [ProtoMember(5)] public uint EndSeq { get; set; }
 
     [ProtoMember(6)] public List<CommonMessage> Messages { get; set; } = [];
+    [ProtoMember(7)] public bool IsFiltered { get; set; }
     
     [ProtoMember(8)] public long LastSpeakTimestamp { get; set; }
 }

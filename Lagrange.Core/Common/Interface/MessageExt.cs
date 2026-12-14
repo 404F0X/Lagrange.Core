@@ -7,6 +7,14 @@ namespace Lagrange.Core.Common.Interface;
 
 public static class MessageExt
 {
+    /// <summary>Read received synchronization history without issuing network requests.</summary>
+    public static Task<List<BotMessage>> GetSynchronizedMessages(this BotContext context, MessageType type,
+        long peerUin, ulong startSequence = 0, ulong endSequence = ulong.MaxValue) =>
+        context.EventContext.GetLogic<MessagingLogic>().GetSynchronizedMessages(type, peerUin, startSequence, endSequence);
+
+    public static ulong? LatestSynchronizedSequence(this BotContext context, MessageType type, long peerUin) =>
+        context.EventContext.GetLogic<MessagingLogic>().LatestSynchronizedSequence(type, peerUin);
+
     public static Task<BotMessage> SendFriendMessage(this BotContext context, long friendUin, MessageChain chain)
         => context.EventContext.GetLogic<MessagingLogic>().SendFriendMessage(friendUin, chain);
 

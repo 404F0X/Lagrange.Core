@@ -129,6 +129,9 @@ internal class CacheContext(BotContext context)
 
     public string? ResolveCachedUid(long uin) => _uinToUid.GetValueOrDefault(uin);
 
+    public long ResolveCachedUin(string uid) => _uidToUin.TryGetValue(uid, out long value)
+        ? value : _uinToUid.FirstOrDefault(entry => entry.Value == uid).Key;
+
     public long ResolveUin(string uid)
     {
         if (_uidToUin.TryGetValue(uid, out long value)) return value;
