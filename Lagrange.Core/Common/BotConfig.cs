@@ -75,6 +75,12 @@ public class BotConfig
     [JsonIgnore]
     public Action<OutgoingPacketDiagnostic>? OutgoingPacketObserver { get; init; }
 
+    /// <summary>Optional private copy of every parsed ordinary SSO response or push,
+    /// before pending completion or server-packet dispatch. Raw SDK and native-link
+    /// replies have their own owners. Observer failures do not affect processing.</summary>
+    [JsonIgnore]
+    public Action<IncomingPacketDiagnostic>? IncomingPacketObserver { get; init; }
+
     /// <summary>Inputs for the Windows 9.9.33-52230 response-driven heartbeat.</summary>
     [JsonIgnore]
     public Windows52230HeartbeatOptions Windows52230Heartbeat { get; init; } = new();

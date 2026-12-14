@@ -98,6 +98,14 @@ internal class PacketContext
         if (TryDispatchRawReply(buffer, service)) return;
         var sso = _ssoPacker.Parse(service);
 
+        if (_context.Config.IncomingPacketObserver is { } observer)
+        {
+            // Copy the original decrypted service, not the decoded/rebuilt body.
+            // Capture nonzero statuses before pending completion can throw them.
+            try { observer(new(sso.Command, sso.Sequence, sso.RetCode, DateTimeOffset.UtcNow, service.ToArray())); }
+            catch (Exception) { /* Diagnostics must not alter response or push dispatch. */ }
+        }
+
         if (_pendingTasks.TryRemove(sso.Sequence, out var tcs))
         {
             if (sso is { RetCode: not 0, Extra: var extra })
