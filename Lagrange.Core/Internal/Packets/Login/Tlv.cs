@@ -238,7 +238,8 @@ internal ref struct Tlv : IDisposable
     {
         WriteTlv(0x124);
         
-        _writer.Skip(12);
+        _writer.Write(0ul);
+        _writer.Write(0u);
         
         _writer.ExitLengthBarrier<short>(false);
     }
