@@ -115,6 +115,9 @@ public ref struct ProtoReader
         {
             ulong b = Unsafe.As<byte, ulong>(ref Unsafe.Add(ref _first, _offset));
             ulong msbs = ~b & ~0x7f7f7f7f7f7f7f7ful;
+            // A 64-bit wire value can still target a smaller integer: consume it before truncating.
+            if (msbs == 0) return T.CreateTruncating(DecodeVarIntUnsafe<ulong>());
+
             ulong varintPart = b & (msbs ^ msbs - 1);
 
             _offset += (BitOperations.TrailingZeroCount(msbs) + 1) >> 3; // in bits
