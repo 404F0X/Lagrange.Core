@@ -566,6 +566,8 @@ internal class WtExchangeLogic : ILogic, IDisposable
                 _context.Keystore.WLoginSigs.NoPicSig = data.NoPicSig;
                 _context.Keystore.WLoginSigs.A1 = data.TempPassword;
                 _context.Keystore.Uin = transEmp12.Uin;
+                if (Windows52230HeartbeatState.IsTarget(_context))
+                    _context.SessionBridge.SetMsfDefaultUin();
 
                 _timers[QueryStateTag].Change(Timeout.Infinite, Timeout.Infinite);
 

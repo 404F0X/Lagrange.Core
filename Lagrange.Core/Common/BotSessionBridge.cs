@@ -17,8 +17,8 @@ public sealed class BotSessionBridge
     private string _msfDefaultUin = "";
     internal string MsfDefaultUin { get { lock (Gate) return _msfDefaultUin; } }
 
-    // Phone confirmation sets the WT account first. MSF adopts it only after
-    // authentication, at the shared Online entry (including restored sessions).
+    // Publish the confirmed scan account before starting WT/NT login.
+    // The shared Online entry also publishes it for restored sessions.
     internal void SetMsfDefaultUin()
     {
         lock (Gate) _msfDefaultUin = _context.Keystore.Uin.ToString(CultureInfo.InvariantCulture);
